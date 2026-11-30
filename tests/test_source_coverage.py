@@ -23,7 +23,7 @@ class SourceCoverageTests(unittest.TestCase):
                              'SC-01 source coverage check is missing')
         self.api=importlib.import_module('src.techexpert.source_coverage')
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
-        self.root=Path(self.temp.name);self.state=self.root/'state'
+        self.root=Path(self.temp.name).resolve();self.state=self.root/'state'
         self.log=self.root/'provided-tj.txt';self.log.write_text(self.record('10:02:00','CALL','SQL="select 1",SessionID=12'),encoding='utf-8')
 
     @staticmethod

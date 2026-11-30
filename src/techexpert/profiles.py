@@ -301,7 +301,30 @@ def load_profile(state_dir, *, revision=None):
     return value
 
 
-def require_unconfigured_path(state_dir, target):
+def _matches_work_copy_alias(addresses, target):
+    """Compare short, long and mixed spellings using only the known local copy."""
+    import ctypes
+    from ctypes import wintypes
+
+    get_short_name = ctypes.WinDLL('kernel32', use_last_error=True).GetShortPathNameW
+    get_short_name.argtypes = (wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD)
+    get_short_name.restype = wintypes.DWORD
+    buffer = ctypes.create_unicode_buffer(32768)
+    size = get_short_name(str(target), buffer, len(buffer))
+    if not 0 < size < len(buffer):
+        raise InputError('could not verify short names for the selected work copy')
+    short = Path(buffer.value)
+    if len(short.parts) != len(target.parts):
+        raise InputError('unverified short path for the selected work copy')
+    parts = [(long.lower(), alias.lower()) for long, alias in zip(target.parts, short.parts)]
+    for address in addresses:
+        if len(address.parts) in (len(parts), len(parts) - 1):
+            if all(name.lower() in pair for name, pair in zip(address.parts, parts)):
+                return True
+    return False
+
+
+def require_unconfigured_path(state_dir, target, *, check_work_copy_aliases=False):
     """Check current local addresses without opening any configured source."""
     from .discovery import connection_parameters
     from .operation_state import read
@@ -322,5 +345,7 @@ def require_unconfigured_path(state_dir, target):
             address = connection_parameters(address).get('file')
         if address:
             addresses.append(address)
-    if any(Path(os.path.normpath(address)) in (target, target.parent) for address in addresses):
+    addresses = [Path(os.path.normpath(address)) for address in addresses]
+    if (any(address in (target, target.parent) for address in addresses)
+            or check_work_copy_aliases and addresses and _matches_work_copy_alias(addresses, target)):
         raise InputError('retained file is configured as an active environment source')

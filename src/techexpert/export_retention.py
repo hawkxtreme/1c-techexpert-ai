@@ -17,7 +17,8 @@ RECEIPT_FIELDS = {'schema_version', 'status', 'intent_sha256', 'removed_at', 'lo
 
 
 def _paths(state, export_id):
-    folder = fs.safe(source_export._folder(fs.safe(state), export_id))
+    state = source_export._local(str(Path(state).absolute()))
+    folder = fs.safe(source_export._folder(state, export_id))
     return folder, folder / 'work-ib' / FILE
 
 
@@ -177,7 +178,7 @@ def _same_file(left, right):
 
 def _check_references(state, folder, target, identity):
     from .profiles import require_unconfigured_path
-    require_unconfigured_path(state, target)
+    require_unconfigured_path(state, target, check_work_copy_aliases=True)
     for count, candidate in enumerate(fs.safe(folder.parent).iterdir(), 1):
         if count > 1024:
             raise InputError('source export reference scan exceeds its bound')

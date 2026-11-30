@@ -14,7 +14,7 @@ class StateLocationTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
         self.app_data = self.root / 'profile data'
         self.default = self.app_data / '1c-techexpert-ai'
         self.settings = self.app_data / '1c-techexpert-ai-settings' / 'state-location.json'

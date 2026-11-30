@@ -241,6 +241,36 @@ class SourceExportTests(unittest.TestCase):
         return state, plan, result
 
     @unittest.skipUnless(os.name == 'nt', 'verified file-export cleanup uses Windows handles')
+    def test_cleanup_through_short_state_path_respects_configured_copy_alias(self):
+        import ctypes
+        from ctypes import wintypes
+        from src.techexpert import export_retention
+        from src.techexpert.profiles import save_profile
+
+        with tempfile.TemporaryDirectory(prefix='export retention alias ') as temp:
+            root = Path(temp).resolve(strict=True)
+            state, export, _ = self.completed_for_cleanup(root)
+            get_short_name = ctypes.WinDLL('kernel32').GetShortPathNameW
+            get_short_name.argtypes = (wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD)
+            get_short_name.restype = wintypes.DWORD
+            buffer = ctypes.create_unicode_buffer(32768)
+            size = get_short_name(str(root), buffer, len(buffer))
+            self.assertTrue(0 < size < len(buffer))
+            alias_root = Path(buffer.value)
+            if alias_root == root:
+                self.skipTest('this volume did not provide a short alias')
+            alias_state = alias_root / state.name
+            target = Path(export['working_directory']) / '1Cv8.1CD'
+            review = export_retention.preview(alias_state, export['plan_id'])
+            self.assertEqual(review['plan']['file']['path'], str(target))
+            configured = alias_root / target.parent.relative_to(root)
+            base = dict(id='local', name='Selected copy', mode='file', connection=str(configured))
+            save_profile(state, dict(schema_version=1, name='Environment', sources=[], bases=[base]), expected_revision=0)
+            with self.assertRaisesRegex(ValueError, 'active environment source'):
+                export_retention.apply(alias_state, review['plan'], expected_sha256=review['plan_sha256'])
+            self.assertTrue(target.is_file())
+
+    @unittest.skipUnless(os.name == 'nt', 'verified file-export cleanup uses Windows handles')
     def test_gui_selects_the_export_work_copy_by_its_verified_plan(self):
         from src.techexpert import artifacts, investigations
         from src.techexpert.gui_storage import Storage
