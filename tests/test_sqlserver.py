@@ -23,6 +23,17 @@ def document(operation='requests',rows=None):
         rows=[] if rows is None else rows)
 
 
+def document_2019(operation='capabilities', rows=None):
+    doc = document(operation, rows)
+    doc['profile'] = 'sqlserver-2019-monitor-v1'
+    metadata = doc['metadata']
+    metadata.pop('view_server_performance_state')
+    metadata.pop('view_database_performance_state')
+    metadata.update(product_major_version=15, product_version='15.0.4430.1',
+                    view_server_state=True, view_database_state=False)
+    return doc
+
+
 def packet(value,*,width=8000):
     text=json.dumps(value,ensure_ascii=False,allow_nan=False).encode('utf-16-le').hex().upper()
     return ('TECHEXPERT_SQLSERVER_V1\n'+'\n'.join(text[i:i+width] for i in range(0,len(text),width))+'\nTECHEXPERT_END\n').encode('ascii')
@@ -118,6 +129,46 @@ class SQLServerTests(unittest.TestCase):
         self.assertEqual(result['visibility'],'database_performance_permission_reported')
         self.assertIsNone(result['historical_window_coverage']);self.assertEqual(result['window']['end'],'2026-11-18T06:30:00+00:00')
 
+    def test_sql2019_reports_its_own_permissions_and_profile(self):
+        from src.techexpert.setup_profile import _sql_capabilities
+
+        doc = document_2019()
+        observed = self.api.observe(self.state, self.fake(doc), 'capabilities')['result']
+        self.assertEqual(observed['status'], 'observed')
+        self.assertEqual(observed['adapter_profile'], 'sqlserver-2019-monitor-v1')
+        self.assertEqual(observed['visibility'], 'server_state_permission_reported')
+        capabilities = _sql_capabilities('sqlserver.observe', observed)
+        self.assertEqual(capabilities['version'], 15)
+        self.assertIs(capabilities['server_read'], True)
+        self.assertIs(capabilities['database_read'], False)
+        doc['profile'] = 'sqlserver-2022-monitor-v1'
+        with self.assertRaises(ValueError):
+            self.api.decode_packet(packet(doc), 'capabilities')
+
+    def test_query_store_picks_fixed_version_script_before_reading_rows(self):
+        for major, build in ((15, document_2019), (16, document)):
+            with self.subTest(major=major):
+                batch_texts = []
+
+                def command(argv, **kwargs):
+                    if '-?' in argv:
+                        return 0, b'Version: v1.10.0', b''
+                    batch_texts.append(argv[argv.index('-Q') + 1])
+                    mode = 'capabilities' if len(batch_texts) == 1 else 'query_store'
+                    return 0, packet(build(mode)), b''
+
+                client = self.api.SqlcmdClient(database='diag', host='host')
+                with patch.object(self.api, 'run_bounded', side_effect=command):
+                    code, raw, _ = client.execute('query_store', window=WINDOW)
+                self.assertEqual(code, 0)
+                self.assertEqual(len(batch_texts), 2)
+                self.assertNotIn('sys.query_store_runtime_stats', batch_texts[0])
+                self.assertEqual('r.replica_group_id' in batch_texts[1], major == 16)
+                if major == 15:
+                    self.assertIn('CAST(NULL AS bigint) AS replica_group_id', batch_texts[1])
+                self.assertNotRegex(batch_texts[1], r'(?i)\b(?:EXEC|EXECUTE)\b')
+                self.assertEqual(self.api.decode_packet(raw, 'query_store')['metadata']['product_major_version'], major)
+
     def test_unavailable_and_cancelled_rows_stay_unknown(self):
         failed=self.api.observe(self.state,self.fake(b'',code=1,error=b'Permission denied'),'waits')['result']
         self.assertEqual(failed['status'],'unavailable');self.assertIsNone(failed['rows'])
@@ -125,6 +176,39 @@ class SQLServerTests(unittest.TestCase):
         cancelled=self.api.observe(self.state,self.fake(stopped=stop),'locks')['result']
         self.assertEqual(cancelled['status'],'cancelled');self.assertIsNone(cancelled['rows'])
         with self.assertRaises(ValueError):self.api.observe(self.state,self.fake(),'arbitrary')
+
+    def test_windows_go_sqlcmd_refused_connection_is_distinct_from_rights(self):
+        diagnostic = b'connectex: No connection could be made because the target machine actively refused it.'
+        result = self.api.observe(self.state, self.fake(diagnostic, code=1), 'capabilities')['result']
+        self.assertEqual(result['reason'], 'connection_unavailable')
+        self.assertIsNone(result['rows'])
+
+    def test_windows_go_sqlcmd_reports_certificate_name_mismatch_without_driver_text(self):
+        diagnostic = b'x509: certificate is valid for private-sqlname.internal.invalid, not private-short-alias'
+        result = self.api.observe(self.state, self.fake(diagnostic, code=1), 'capabilities')['result']
+        self.assertEqual(result['status'], 'unavailable')
+        self.assertEqual(result['reason'], 'tls_certificate_name_mismatch')
+        self.assertIsNone(result['rows'])
+        for path in self.state.rglob('*'):
+            if path.is_file():
+                self.assertNotIn(b'private-sqlname.internal.invalid', path.read_bytes())
+                self.assertNotIn(b'private-short-alias', path.read_bytes())
+
+    def test_odbc_sqlcmd_reports_certificate_name_mismatch_without_driver_text(self):
+        diagnostic = (
+            b'Microsoft ODBC Driver 18 for SQL Server: SSL Provider: '
+            b'[certificate verify failed:subject name does not match host name]'
+        )
+        client = self.fake(code=1, error=diagnostic)
+        client.scope = dict(client.scope, client_variant='odbc18', client_version='18.7.1.1')
+        result = self.api.observe(self.state, client, 'capabilities')['result']
+
+        self.assertEqual(result['status'], 'unavailable')
+        self.assertEqual(result['reason'], 'tls_certificate_name_mismatch')
+        self.assertIsNone(result['rows'])
+        for path in self.state.rglob('*'):
+            if path.is_file():
+                self.assertNotIn(b'subject name does not match host name', path.read_bytes())
 
     def test_known_operator_secret_is_removed_from_success_and_failed_encoded_sources(self):
         secret='Unique34"пароль\\value';doc=document(rows=[dict(query_text='literal '+secret),
@@ -135,12 +219,28 @@ class SQLServerTests(unittest.TestCase):
             failed=self.api.observe(self.state,self.fake(raw[:-5],code=1,error=('reflected '+secret).encode()),'requests')
         for report in (good,failed):
             self.assertTrue(report['result']['operator_credential_redacted'])
-        self.assertEqual(good['result']['rows'][1]['query_text'],'escaped [redacted operator credential]')
+        self.assertIsNone(good['result']['rows'][1]['query_text'])
         variants=[secret.encode(),json.dumps(secret,ensure_ascii=True)[1:-1].encode(),secret.encode('utf-16-le').hex().upper().encode()]
         for file in self.state.rglob('*'):
             if file.is_file():
                 data=file.read_bytes();compact=b''.join(data.split())
                 for value in variants:self.assertNotIn(value,compact,str(file))
+
+    def test_sql_server_projects_tsql_literals_identifiers_and_driver_diagnostics(self):
+        synthetic = 'unrelated-private-value'
+        command = f"SELECT [internal name], N'{synthetic}', 0xAB12 FROM [t] -- {synthetic}"
+        for operation, field in (('requests', 'batch_text'), ('query_store', 'query_text')):
+            with self.subTest(operation=operation):
+                sql = document(operation, rows=[dict({field: command}, session_id=18)])
+                window = dict(start='2026-11-18T06:00:00Z', end='2026-11-18T07:00:00Z') if operation == 'query_store' else None
+                output = self.api.observe(self.state, self.fake(sql, error=synthetic.encode()), operation, window=window)
+                self.assertEqual(output['result']['query_text_projection'], 'sql-shape-v2')
+                self.assertEqual(output['result']['rows'][0][field], 'SELECT ? , ? , ? FROM ?')
+                self.assertEqual(output['result']['rows'][0]['session_id'], 18)
+        for p in self.state.rglob('*'):
+            if p.is_file():
+                self.assertNotIn(synthetic.encode(), p.read_bytes())
+                self.assertNotIn(b'internal name', p.read_bytes())
 
     def test_credentials_matching_protocol_keys_do_not_break_a_valid_observation(self):
         for secret in ('metadata','rows'):
@@ -148,7 +248,7 @@ class SQLServerTests(unittest.TestCase):
                 client=self.fake(document(rows=[dict(query_text='reflected '+secret)]))
                 result=self.api.observe(self.state,client,'requests')['result']
                 self.assertEqual(result['status'],'observed')
-                self.assertEqual(result['rows'][0]['query_text'],'reflected [redacted operator credential]')
+                self.assertIsNone(result['rows'][0]['query_text'])
                 self.assertTrue(result['operator_credential_redacted'])
 
     def test_credential_in_an_untrusted_row_key_discards_the_packet(self):

@@ -4,13 +4,16 @@ import json
 import math
 import os
 import re
+from time import monotonic
 
+from . import sql_text
 from .artifacts import save_artifact
 from .inputs import InputError,json_value
 from .processes import run_bounded,CommandStopped
-from .sqlserver_queries import OPERATIONS,PROFILE,normalize_window,script
+from .sqlserver_queries import OPERATIONS, PERMISSION_FIELDS, PROFILES, normalize_window, script
 
 MAX_WIRE=4*1024**2
+COMMAND_TIMEOUT = 13
 ROW_LIMITS={'capabilities':0,'requests':200,'waits':200,'locks':200,'query_store':100}
 
 
@@ -43,10 +46,11 @@ def decode_packet(raw,operation):
         if len(hextext)>2*1024**2 or not re.fullmatch('[0-9A-Fa-f]+',hextext) or len(hextext)%4:raise ValueError()
         response=json_value(bytes.fromhex(hextext).decode('utf-16-le'),reject_duplicates=True)
         if (type(response) is not dict or set(response)!={'profile','operation','metadata','rows'}
-            or response['profile']!=PROFILE or response['operation']!=operation):raise ValueError()
+            or response['operation']!=operation):raise ValueError()
         meta=response['metadata']
         rows=response['rows']
-        if (type(meta) is not dict or type(meta.get('product_major_version')) is not int or meta['product_major_version']!=16
+        major = meta.get('product_major_version') if type(meta) is dict else None
+        if (type(major) is not int or major not in PROFILES or response['profile'] != PROFILES[major]
             or type(meta.get('database')) is not str or not meta['database']
             or type(meta.get('database_id')) is not int or meta['database_id']<=0
             or type(meta.get('captured_at_utc')) is not str or not meta['captured_at_utc'].endswith('Z')):raise ValueError()
@@ -101,10 +105,30 @@ class SqlcmdClient:
         options=['-S','tcp:'+self.scope['host']+','+str(self.scope['port']),'-d',self.scope['database'],
             *(['-U',self.scope['user']] if self.scope['auth']=='sql' else ['-E']),
             '-N',*(['true'] if variant=='go' else []),*(['-C'] if self.scope['trust_server_certificate'] else []),
-            *(['-X1'] if variant=='odbc18' else []),'-x','-b','-r','1','-h','-1','-W','-w','65535','-l','5','-t','5','-Q',sql]
-        argv=self._prefix(self.scope['auth']=='sql')+options
-        if sum(len(a)+3 for a in argv)>24000:raise InputError('SQLServer command exceeds argument budget')
-        return run_bounded(argv,timeout=13,max_bytes=MAX_WIRE,env=environment,should_stop=should_stop)
+            *(['-X1'] if variant=='odbc18' else []),'-x','-b','-r','1','-h','-1','-W','-w','65535','-l','5','-t','5']
+
+        def run_batch(batch, timeout):
+            argv = self._prefix(self.scope['auth']=='sql') + options + ['-Q', batch]
+            if sum(len(arg)+3 for arg in argv)>24000:
+                raise InputError('SQLServer command exceeds argument budget')
+            return run_bounded(argv, timeout=timeout, max_bytes=MAX_WIRE, env=environment, should_stop=should_stop)
+
+        if operation != 'query_store':
+            return run_batch(sql, COMMAND_TIMEOUT)
+
+        # The 2022 history batch references a column that SQL Server 2019 cannot bind.
+        deadline = monotonic() + COMMAND_TIMEOUT
+        code, data, error = run_batch(script('capabilities'), COMMAND_TIMEOUT)
+        if code:
+            return code, data, error
+        metadata = decode_packet(data, 'capabilities')['metadata']
+        if metadata['database'] != self.scope['database']:
+            raise InputError('SQLServer database differs from requested database')
+        sql = script(operation, window=window, major_version=metadata['product_major_version'])
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise CommandStopped('timeout')
+        return run_batch(sql, remaining)
 
 
 def observe(state_dir,client,operation,*,window=None,should_stop=None):
@@ -139,7 +163,7 @@ def observe(state_dir,client,operation,*,window=None,should_stop=None):
             if response['metadata']['database']!=client.scope['database']:raise InputError('SQLServer database differs from requested database')
             # Keep the fixed envelope separate from untrusted observation fields.
             response=dict(response,metadata=clean(response['metadata'],private_keys=True),
-                          rows=clean(response['rows'],private_keys=True))
+                          rows=sql_text.rows(clean(response['rows'],private_keys=True), 'sqlserver'))
             # Retain decoded normalized evidence, never opaque original HEX.
             data=json.dumps(response,ensure_ascii=False,allow_nan=False).encode('utf-8')
     except ClientUnavailable as exc:reason=exc.reason
@@ -147,24 +171,38 @@ def observe(state_dir,client,operation,*,window=None,should_stop=None):
         code=1;data=exc.stdout;error=exc.stderr;stopped=exc.reason;reason='command_'+exc.reason
     except (OSError,ValueError,RecursionError):
         code=1;response=None;reason='invalid_or_unsupported_response_or_invocation'
+    if secret and (error or code and data):
+        redacted = True
     if code:
-        # Incomplete HEX/escaped diagnostics cannot be reliably sanitized by
-        # substring replacement. Discard both streams when a secret is known.
-        if secret and (data or error):data=b'';error=b'Client output withheld because an operator credential was in use.';redacted=True
-    elif error and secret:error=b'Client diagnostics withheld because an operator credential was in use.';redacted=True
-    sources=[('sqlserver-response.json' if not code else 'sqlserver-response.txt',data)]
-    if error:sources.append(('sqlserver-diagnostics.txt',error))
+        diagnostics = error
+        if not diagnostics and client.scope.get('client_variant') == 'go':
+            diagnostics = data[:4096]  # Go can report connection failures on stdout.
+        reason = reason or sql_text.reason(diagnostics)
+        sources = [('sqlserver-diagnostic.json', sql_text.diagnostic(data, error, reason))]
+    else:
+        sources = [('sqlserver-response.json', data)]
+        if error:
+            sources.append(('sqlserver-diagnostic.json', sql_text.diagnostic(b'', error, 'driver_diagnostics_reported')))
     scope=clean(dict(client.scope))
     metadata=response['metadata'] if not code else None
-    permission='database' if operation=='query_store' else 'server'
-    visibility=permission+'_performance_permission_reported' if metadata and metadata.get('view_'+permission+'_performance_state') is True else 'permission_limited_or_unknown'
+    visibility = 'permission_limited_or_unknown'
+    if metadata:
+        major = metadata['product_major_version']
+        permission = PERMISSION_FIELDS[major][1 if operation == 'query_store' else 0]
+        if metadata.get(permission) is True:
+            label = permission.removeprefix('view_')
+            if major == 16:
+                label = label.removesuffix('_state')
+            visibility = label + '_permission_reported'
     result=dict(operation=operation,connection_scope=scope,status='cancelled' if stopped=='cancelled' else 'unavailable' if code else 'observed',
         rows=response['rows'] if not code else None,database=metadata['database'] if metadata else None,metadata=metadata,
+        adapter_profile=response['profile'] if not code else None,
         started_at=started,finished_at=datetime.now(timezone.utc).isoformat(),window=selected,
         temporal_scope='query_store_interval_aggregates' if operation=='query_store' else 'current_snapshot_only',
         historical_window_coverage=None,visibility=visibility,
         cause=None,requires_ai_interpretation=True,operator_credential_redacted=redacted,
-        credential_filter_scope='Known session SQLCMDPASSWORD only; failed/partial streams withheld when it is in use. Not anonymity certification.',
+        credential_filter_scope='Selected SQLCMDPASSWORD and projected SQL structure. Driver diagnostics use fixed reasons and byte counts.',
+        query_text_projection=sql_text.PROFILE,
         limits=dict(query_timeout_seconds=5,login_timeout_seconds=5,lock_timeout_ms=500,max_wire_bytes=MAX_WIRE,max_rows=ROW_LIMITS[operation]),
         units=dict(wait_time_ms='milliseconds',wait_duration_ms='milliseconds',cpu_time_ms='milliseconds',total_elapsed_time_ms='milliseconds',avg_duration_us='microseconds',min_duration_us='microseconds',max_duration_us='microseconds',avg_cpu_time_us='microseconds'),
         limitations=['Returned server and login names are reported SQL metadata, not proof of physical host or infobase ownership.',

@@ -131,15 +131,21 @@ def collect_os(state_dir,request,*,should_stop=None):
     else:
         timeout=request['duration_seconds']+30
         if transport=='ssh':
-            code,data,_=run_bounded(ssh_command(request),timeout=timeout,max_bytes=request['max_bytes'],input_data=PROBE.read_bytes())
+            code,data,error=run_bounded(ssh_command(request),timeout=timeout,max_bytes=request['max_bytes'],input_data=PROBE.read_bytes())
         else:
             if os.name!='nt':raise InputError('WinRM launcher currently requires Windows PowerShell 5.1 on the local Windows machine')
             powershell=Path(os.environ.get('SystemRoot','C:/Windows'))/'System32/WindowsPowerShell/v1.0/powershell.exe'
             with tempfile.TemporaryDirectory(prefix='techexpert-winrm-') as temporary:
                 script=Path(temporary)/'collect.ps1';script.write_text(winrm_script(request),encoding='utf-8-sig')
-                code,data,_=run_bounded([str(powershell),'-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',str(script)],
+                code,data,error=run_bounded([str(powershell),'-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',str(script)],
                                         timeout=timeout,max_bytes=request['max_bytes'])
-        if code:raise InputError('Remote collection failed; verify existing access and Python. Services/security settings were not changed. Remote completion is unknown after a connection failure.')
+        if code:
+            if transport == 'winrm':
+                if b'AccessDenied,PSSessionStateBroken' in error:
+                    raise InputError('WinRM refused the current Windows account (AccessDenied). Choose an authorized endpoint or import operator measurements.')
+                if b'ExplicitCredentialsRequired,PSSessionStateBroken' in error:
+                    raise InputError('WinRM endpoint requires explicit credentials (ExplicitCredentialsRequired). Choose an authorized endpoint or import operator measurements.')
+            raise InputError('Remote collection failed; verify existing access and Python. Services/security settings were not changed. Remote completion is unknown after a connection failure.')
         document=json_value(data.decode('utf-8-sig'),reject_duplicates=True)
         if document.get('role')!=request['role'] or document.get('plan')!=plan(request['duration_seconds'],request['interval_seconds'],request['max_bytes']):
             raise InputError('remote collector plan does not match requested limits')

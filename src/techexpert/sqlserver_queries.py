@@ -1,11 +1,15 @@
-"""Finite SQL Server 2022 monitoring reads; only typed UTC literals vary."""
+"""Finite monitoring reads for SQL Server 2019 and 2022."""
 from datetime import datetime,timezone,timedelta
 import re
 
 from .inputs import InputError
 
 OPERATIONS=('capabilities','requests','waits','locks','query_store')
-PROFILE='sqlserver-2022-monitor-v1'
+PROFILES = {15: 'sqlserver-2019-monitor-v1', 16: 'sqlserver-2022-monitor-v1'}
+PERMISSION_FIELDS = {
+    15: ('view_server_state', 'view_database_state'),
+    16: ('view_server_performance_state', 'view_database_performance_state'),
+}
 
 
 def normalize_window(value):
@@ -43,13 +47,21 @@ SELECTS={
  ORDER BY l.request_session_id,l.resource_type,l.request_owner_id"""}
 
 
-def script(operation,*,window=None):
+def script(operation, *, window=None, major_version=None):
     if operation not in OPERATIONS:raise InputError('operation is not in the SQLServer read-only catalogue')
+    version_guard = '@major NOT IN (15,16)'
     if operation=='query_store':
         selected=normalize_window(window)
+        if major_version is None:
+            major_version = 16
+        if type(major_version) is not int or major_version not in PROFILES:
+            raise InputError('unsupported SQLServer major version')
+        version_guard = f'@major<>{major_version}'
+        replica_select = 'r.replica_group_id' if major_version == 16 else 'CAST(NULL AS bigint) AS replica_group_id'
+        replica_dimension = ',r.replica_group_id' if major_version == 16 else ''
         # Count-weight active and persisted rows. Whole intersecting intervals
         # remain aggregates; this never filters them as individual executions.
-        select="""SELECT TOP(100) p.query_id,r.plan_id,r.runtime_stats_interval_id,r.execution_type,r.replica_group_id,
+        select=f"""SELECT TOP(100) p.query_id,r.plan_id,r.runtime_stats_interval_id,r.execution_type,{replica_select},
  MIN(i.start_time) AS interval_start,MAX(i.end_time) AS interval_end,
  SUM(CONVERT(bigint,r.count_executions)) AS count_executions,
  SUM(CONVERT(float,r.avg_duration)*r.count_executions)/NULLIF(SUM(CONVERT(bigint,r.count_executions)),0) AS avg_duration_us,
@@ -61,35 +73,43 @@ def script(operation,*,window=None):
  ON r.runtime_stats_interval_id=i.runtime_stats_interval_id
  JOIN sys.query_store_plan p ON r.plan_id=p.plan_id JOIN sys.query_store_query q ON p.query_id=q.query_id
  JOIN sys.query_store_query_text t ON q.query_text_id=t.query_text_id
- WHERE i.start_time<CONVERT(datetimeoffset(7),'"""+selected['end']+"""',127)
- AND i.end_time>CONVERT(datetimeoffset(7),'"""+selected['start']+"""',127)
- GROUP BY p.query_id,r.plan_id,r.runtime_stats_interval_id,r.execution_type,r.replica_group_id,q.query_text_id,t.query_sql_text
- ORDER BY SUM(CONVERT(float,r.avg_duration)*r.count_executions) DESC,r.plan_id,r.runtime_stats_interval_id,r.execution_type,r.replica_group_id"""
+ WHERE i.start_time<CONVERT(datetimeoffset(7),'{selected['end']}',127)
+ AND i.end_time>CONVERT(datetimeoffset(7),'{selected['start']}',127)
+ GROUP BY p.query_id,r.plan_id,r.runtime_stats_interval_id,r.execution_type{replica_dimension},q.query_text_id,t.query_sql_text
+ ORDER BY SUM(CONVERT(float,r.avg_duration)*r.count_executions) DESC,r.plan_id,r.runtime_stats_interval_id,r.execution_type{replica_dimension}"""
     else:
         if window is not None:raise InputError('history window applies only to query_store')
         select=SELECTS[operation]
-    return """SET NOCOUNT ON;
+    return f"""SET NOCOUNT ON;
 SET LOCK_TIMEOUT 500;
 SET XACT_ABORT ON;
-IF CONVERT(int,SERVERPROPERTY('ProductMajorVersion'))<>16 THROW 51000,'Unsupported SQLServer major version',1;
+DECLARE @major int=CONVERT(int,SERVERPROPERTY('ProductMajorVersion'));
+IF @major IS NULL OR {version_guard} THROW 51000,'Unsupported SQLServer major version',1;
 BEGIN TRANSACTION;
+DECLARE @server_permission sysname=CASE @major WHEN 15 THEN 'VIEW SERVER STATE' ELSE 'VIEW SERVER PERFORMANCE STATE' END;
+DECLARE @database_permission sysname=CASE @major WHEN 15 THEN 'VIEW DATABASE STATE' ELSE 'VIEW DATABASE PERFORMANCE STATE' END;
+DECLARE @server_read bit=CONVERT(bit,HAS_PERMS_BY_NAME(NULL,NULL,@server_permission));
+DECLARE @database_read bit=CONVERT(bit,HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE',@database_permission));
 DECLARE @options nvarchar(max)=NULL;
-IF HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE PERFORMANCE STATE')=1
+IF @database_read=1
  SET @options=(SELECT desired_state_desc,actual_state_desc,readonly_reason,current_storage_size_mb,max_storage_size_mb,
  query_capture_mode_desc,interval_length_minutes,stale_query_threshold_days
  FROM sys.database_query_store_options FOR JSON PATH,INCLUDE_NULL_VALUES,WITHOUT_ARRAY_WRAPPER);
-DECLARE @metadata nvarchar(max)=(SELECT CONVERT(int,SERVERPROPERTY('ProductMajorVersion')) AS product_major_version,
+DECLARE @metadata nvarchar(max)=(SELECT @major AS product_major_version,
  CONVERT(varchar(50),SERVERPROPERTY('ProductVersion')) AS product_version,DB_NAME() AS [database],DB_ID() AS database_id,
  CONCAT(CONVERT(varchar(33),SYSUTCDATETIME(),126),'Z') AS captured_at_utc,
  CONVERT(nvarchar(128),SERVERPROPERTY('ServerName')) AS server_name,
  CONVERT(nvarchar(128),SERVERPROPERTY('MachineName')) AS machine_name,
  CONVERT(nvarchar(128),SERVERPROPERTY('InstanceName')) AS instance_name,
  CONVERT(varchar(48),SYSDATETIMEOFFSET(),127) AS server_local_time,SUSER_SNAME() AS login_name,
- CONVERT(bit,HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')) AS view_server_performance_state,
- CONVERT(bit,HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE PERFORMANCE STATE')) AS view_database_performance_state,
+ CASE WHEN @major=15 THEN @server_read END AS view_server_state,
+ CASE WHEN @major=15 THEN @database_read END AS view_database_state,
+ CASE WHEN @major=16 THEN @server_read END AS view_server_performance_state,
+ CASE WHEN @major=16 THEN @database_read END AS view_database_performance_state,
  JSON_QUERY(@options) AS query_store_options FOR JSON PATH,INCLUDE_NULL_VALUES,WITHOUT_ARRAY_WRAPPER);
-DECLARE @rows nvarchar(max)=("""+select+""" FOR JSON PATH,INCLUDE_NULL_VALUES);
-DECLARE @payload nvarchar(max)=(SELECT '"""+PROFILE+"""' AS profile,'"""+operation+"""' AS operation,
+DECLARE @rows nvarchar(max)=({select} FOR JSON PATH,INCLUDE_NULL_VALUES);
+DECLARE @payload nvarchar(max)=(SELECT CASE @major WHEN 15 THEN '{PROFILES[15]}' ELSE '{PROFILES[16]}' END AS profile,
+ '{operation}' AS operation,
  JSON_QUERY(@metadata) AS metadata,JSON_QUERY(COALESCE(NULLIF(@rows,N''),N'[]')) AS rows FOR JSON PATH,WITHOUT_ARRAY_WRAPPER);
 ROLLBACK;
 IF DATALENGTH(@payload)>1048576 THROW 51001,'Observation exceeds JSON budget',1;

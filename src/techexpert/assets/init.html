@@ -27,7 +27,7 @@
     .steps button[aria-current="step"] { border-color: var(--red); color: var(--red); background: var(--soft); }
     label.field { display: grid; gap: 5px; min-width: 0; }
     label.field > span { font-weight: 500; }
-    input[type="text"], input[type="number"], select { width: 100%; min-width: 0; font: inherit; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); }
+    input[type="text"], input[type="search"], input[type="number"], select { width: 100%; min-width: 0; font: inherit; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); }
     input[type="checkbox"] { width: 18px; height: 18px; flex: 0 0 18px; accent-color: var(--red); margin: 2px 0 0; }
     .check { display: flex; align-items: flex-start; gap: 9px; cursor: pointer; }
     .check span { min-width: 0; overflow-wrap: anywhere; }
@@ -41,12 +41,11 @@
     details > summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
     details[open] > summary { margin-bottom: 14px; }
     .base { padding: 13px 0; display: flex; align-items: start; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--border); }
-    .base .check { flex: 1; }
     .base-body { flex: 1; min-width: 0; }
-    .base-body > details { margin: 9px 0 0 27px; }
+    .base-body > details { margin: 9px 0 0; }
     .base-body .stack { margin-top: 9px; }
-    .base-title { display: block; font-weight: 600; }
-    .base-info { display: block; color: var(--muted); font-size: 13px; margin-top: 3px; }
+    .base-title { display: block; font-weight: 600; overflow-wrap: anywhere; }
+    .base-info { display: block; color: var(--muted); font-size: 13px; margin-top: 3px; overflow-wrap: anywhere; }
     .base button { padding: 4px 8px; min-height: 32px; }
     fieldset { padding: 0; margin: 0; border: none; min-width: 0; }
     legend { padding: 0 0 6px; font-weight: 500; }
@@ -59,7 +58,18 @@
     #saved-list > div { border-bottom: 1px solid var(--border); padding-bottom: 12px; }
     #saved-list dt { font-weight: 600; }
     #saved-list dd { margin: 4px 0 0; color: var(--muted); overflow-wrap: anywhere; }
-    #storage-panel { margin: 14px 0 18px; }
+    .section-heading { display: flex; justify-content: space-between; align-items: start; gap: 12px; flex-wrap: wrap; }
+    .section-heading .sub { margin: 0; }
+    .action-status { padding: 9px 12px; border-radius: 6px; background: var(--soft); overflow-wrap: anywhere; }
+    .action-status.error { color: var(--error); border-inline-start: 3px solid var(--error); }
+    .picker { gap: 8px; }
+    .candidate-list { list-style: none; padding: 0; margin: 0; max-block-size: 19rem; overflow: auto; border: 1px solid var(--border); border-radius: 7px; }
+    .candidate { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 12px; }
+    .candidate + .candidate { border-top: 1px solid var(--border); }
+    .candidate > div { min-width: 0; overflow-wrap: anywhere; }
+    .candidate > button { flex: 0 0 auto; padding-inline: 10px; }
+    .utilities { margin-top: 32px; }
+    #base-list:empty { display: none; }
     #storage-message.error { color: var(--error); }
     .storage-policy { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; gap: 8px; }
     .storage-filters { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 7px; }
@@ -71,73 +81,84 @@
     .storage-rows button { margin-top: 7px; }
     .storage-danger { color: var(--red); border-color: var(--red); font-weight: 600; }
     @media(max-width:600px) { .grid { grid-template-columns: 1fr; } .box { padding: 13px; } main { padding: 18px 14px 30px; } h1 { font-size: 23px; } .inline > button { width: 100%; } footer > button { flex: 1 1 180px; } .steps { gap: 5px; } .steps button { flex-basis: 130px; padding-inline: 8px; } .storage-filters { grid-template-columns: repeat(2,minmax(0,1fr)); } }
-    @media(pointer:coarse) { button, .check { min-height: 44px; } input[type="text"], input[type="number"], select { font-size: 16px; } }
+    @media(pointer:coarse) { button, .check { min-height: 44px; } input[type="text"], input[type="search"], input[type="number"], select { font-size: 16px; } }
   </style>
 </head>
 <body>
   <header><strong>1C TechExpert AI</strong><p>Настройка источников для агента в текущем чате</p></header>
   <main id="source-app">
     <nav class="steps" aria-label="Настройка окружения">
-      <button type="button" data-step="bases" aria-current="step">1 · Базы окружения</button>
-      <button type="button" data-step="sources">2 · Источники</button>
-      <button type="button" data-step="review">3 · Проверить и сохранить</button>
+      <button type="button" data-step="bases" aria-current="step">Базы</button>
+      <button type="button" data-step="sources">Источники</button>
+      <button type="button" data-step="review">Сохранение</button>
     </nav>
     <p id="notice" role="status" aria-live="polite" hidden></p>
-    <details id="readiness-panel" class="box" open>
-      <summary id="readiness-title">Проверка готовности комплекта</summary>
-      <div class="stack">
-        <div id="readiness-results" role="status" aria-live="polite"><p class="note">Проверяется установленный комплект. Подключения к источникам и сбор не запускаются.</p></div>
-        <div><button type="button" id="run-demo" disabled>Проверить на примере</button></div>
-        <p class="note">Комплектный синтетический SC-01. Рабочая база не открывается; профиль и текущее расследование не изменяются. Результат доступен агенту в этом же чате.</p>
-        <p id="demo-result" role="status" aria-live="polite" class="note"></p>
+    <div class="stack" id="draft-tools" hidden>
+      <div class="inline">
+        <button type="button" id="resume-draft" hidden>Продолжить черновик</button>
+        <button type="button" id="save-draft">Сохранить черновик</button>
       </div>
-    </details>
+      <p id="draft-status" class="action-status" role="status" hidden></p>
+    </div>
     <p class="note" id="investigation-task" hidden></p>
-    <details id="storage-panel" class="box">
-      <summary>Хранение и материалы</summary>
-      <div class="stack">
-        <div class="inline"><button type="button" id="storage-refresh">Обновить сведения</button></div>
-        <p id="storage-message" class="note" role="status" aria-live="polite" hidden></p>
-        <div id="storage-settings" class="stack" hidden>
-          <p id="storage-path" class="note"></p>
-          <h2>Сроки хранения</h2>
-          <p class="note">Срок задаётся в днях для этого локального хранилища. Пустое поле означает бессрочное хранение. Очистка начинается после подтверждения плана.</p>
-          <div id="storage-policies" class="grid"></div>
-        </div>
-        <div id="storage-materials" class="stack" hidden>
-          <h2>Материалы расследования</h2>
-          <p id="materials-location" class="note"></p>
-          <div id="material-filters" class="storage-filters" aria-label="Категории материалов"></div>
-          <label id="policy-for-cleanup" class="check"><input id="use-retention-policy" type="checkbox"><span>Учитывать сохранённый срок при предпросмотре</span></label>
-          <div id="report-actions"><button type="button" id="review-report-cleanup">Предпросмотр очистки истории отчётов</button></div>
-          <p id="materials-summary" class="note"></p>
-          <div class="box stack" id="cleanup-preview" tabindex="-1" hidden></div>
-          <details id="material-details" hidden>
-            <summary>Файлы и ссылки</summary>
-            <ul id="material-files" class="storage-rows"></ul>
-            <div class="inline" id="material-pages" hidden>
-              <button type="button" id="material-prev">Предыдущая страница</button>
-              <button type="button" id="material-next">Следующая страница</button>
-            </div>
-          </details>
-        </div>
-      </div>
-    </details>
     <section data-view="bases" class="stack">
-      <div><h1>Базы окружения</h1><p class="sub">Добавьте нужные базы вручную или прочитайте свой список стартера 1С.</p></div>
-      <label class="field"><span>Название окружения</span><input type="text" id="environment-name" maxlength="120" placeholder="Например, рабочее окружение" autocomplete="off"></label>
-      <details class="box"><summary>Прочитать список стартера 1С</summary><div class="stack"><div class="inline"><label class="field"><span>Путь к .v8i или ibases.v8i на этом компьютере</span><input type="text" id="starter-path" maxlength="1500" placeholder="C:\Users\…\AppData\Roaming\1C\1CEStart\ibases.v8i" spellcheck="false" autocomplete="off"></label><button type="button" id="read-starter">Получить список баз</button></div><p class="note">Читается только указанный файл. Подключений к 1С нет. File обозначает файловую базу; Srvr/Ref — серверную. Адрес SQL из списка не определяется.</p></div></details>
-      <details class="box"><summary>Получить серверные базы из RAS</summary><div class="stack">
-        <label class="field"><span>Сервер администрирования RAS · узел:порт</span><input type="text" id="ras-endpoint" placeholder="server:1545" autocomplete="off"></label>
-        <details><summary>Расположение утилиты RAC</summary><div class="grid"><label class="field"><span>Установленная утилита rac / rac.exe</span><input type="text" id="rac-executable" value="rac" spellcheck="false"></label><label class="field"><span>Контейнер с RAC · если используется Docker</span><input type="text" id="rac-container" spellcheck="false" autocomplete="off"></label></div></details>
-        <div><button type="button" id="read-clusters">Проверить RAS и получить кластеры</button></div>
-        <div id="ras-cluster-choice" hidden class="stack"><label class="field"><span>Кластер</span><select id="ras-cluster"></select></label><div><button type="button" id="read-ras-bases">Получить базы кластера</button></div></div>
-        <p class="note">По кнопке читаются базы выбранного кластера, его свойства и доступные рабочие узлы. Свойства отдельной ИБ читаются отдельной кнопкой в её параметрах ниже. Службы, сеансы и настройки 1С не изменяются.</p>
-      </div></details>
-      <div class="box stack"><h2>Добавить базу вручную</h2><div class="grid"><label class="field"><span>Название базы</span><input type="text" id="manual-name" maxlength="120" placeholder="Как вы называете эту базу" autocomplete="off"></label><label class="field"><span>Тип базы</span><select id="manual-mode"><option value="unknown">Пока не знаю</option><option value="file">Файловая</option><option value="server">Серверная</option></select></label></div><label class="field"><span id="manual-connection-label">Известный адрес · необязательно</span><input type="text" id="manual-connection" maxlength="1500" spellcheck="false" autocomplete="off"><small class="note">Без паролей и токенов. Общая папка UNC и web-адрес сами по себе не определяют тип базы.</small></label><div><button type="button" id="add-base">Добавить базу</button></div></div>
-      <div><h2>Базы для этого профиля</h2><div id="base-list"></div><p id="empty-bases" class="note">Пока ни одной базы. Если подробности неизвестны, добавьте название и оставьте тип «Пока не знаю».</p></div>
-      <div><button type="button" id="match-bases">Проверить совпадения записей</button><p class="note">Сравнение выбранных параметров без подключения к базам. Объединение выполняется только по вашему выбору.</p></div>
-      <footer><span class="note" id="base-count">Выбрано: 0</span><button type="button" class="primary" id="to-sources">К источникам</button></footer>
+      <div class="section-heading">
+        <div><h1>Базы профиля</h1><p class="sub">Выберите базы, для которых хотите настроить источники.</p></div>
+        <button type="button" class="primary" id="to-sources" hidden>К источникам</button>
+      </div>
+      <label class="field"><span>Название профиля</span><input type="text" id="environment-name" maxlength="120" placeholder="Например, ERP Dev" autocomplete="off"></label>
+      <section class="box stack" aria-labelledby="selected-bases-title">
+        <div class="section-heading"><h2 id="selected-bases-title">Выбранные базы</h2><p class="note" id="base-count" role="status">Выбрано 0</p></div>
+        <div id="base-list"></div>
+        <p id="empty-bases" class="note">Укажите базу из стартера, RAS или вручную.</p>
+        <div><button type="button" id="sources-without-base">Продолжить без известной ИБ</button></div>
+        <div><button type="button" id="match-bases" hidden>Проверить похожие записи</button></div>
+      </section>
+      <details class="box" id="starter-panel">
+        <summary>Из стартера 1С</summary>
+        <div class="stack">
+          <div class="inline">
+            <label class="field"><span>Файл списка баз</span><input type="text" id="starter-path" maxlength="1500" placeholder="ibases.v8i" spellcheck="false" autocomplete="off"></label>
+            <button type="button" id="read-starter">Получить список баз</button>
+          </div>
+          <p id="starter-status" class="action-status" role="status" hidden></p>
+          <section class="picker stack" id="starter-results" aria-label="Базы из стартера 1С" hidden>
+            <label class="field"><span>Найти базу</span><input type="search" id="starter-filter" aria-controls="starter-candidates" placeholder="Название, сервер или Ref" autocomplete="off"></label>
+            <p class="note" id="starter-count" role="status"></p>
+            <ul class="candidate-list" id="starter-candidates" aria-label="Базы из стартера 1С" tabindex="0"></ul>
+          </section>
+        </div>
+      </details>
+      <details class="box">
+        <summary>Из RAS</summary>
+        <div class="stack">
+          <label class="field"><span>Адрес RAS</span><input type="text" id="ras-endpoint" placeholder="server:1545" autocomplete="off"></label>
+          <details><summary>Расположение RAC</summary><div class="grid"><label class="field"><span>Путь к rac.exe</span><input type="text" id="rac-executable" value="rac" spellcheck="false"></label><label class="field"><span>Контейнер RAC, если используется Docker</span><input type="text" id="rac-container" spellcheck="false" autocomplete="off"></label></div></details>
+          <div><button type="button" id="read-clusters">Получить кластеры</button></div>
+          <p id="cluster-status" class="action-status" role="status" hidden></p>
+          <div id="ras-cluster-choice" hidden class="stack">
+            <div class="inline"><label class="field"><span>Кластер</span><select id="ras-cluster"></select></label><button type="button" id="read-ras-bases">Получить базы кластера</button></div>
+            <p id="ras-status" class="action-status" role="status" hidden></p>
+          <section class="picker stack" id="ras-results" aria-label="Базы выбранного кластера" hidden>
+            <label class="field"><span>Найти базу</span><input type="search" id="ras-filter" aria-controls="ras-candidates" placeholder="Название, сервер или Ref" autocomplete="off"></label>
+            <p class="note" id="ras-count" role="status"></p>
+            <ul class="candidate-list" id="ras-candidates" aria-label="Базы выбранного кластера" tabindex="0"></ul>
+          </section>
+          </div>
+        </div>
+      </details>
+      <details class="box">
+        <summary>Добавить вручную</summary>
+        <div class="stack">
+          <div class="grid">
+            <label class="field"><span>Название базы</span><input type="text" id="manual-name" maxlength="120" autocomplete="off"></label>
+            <label class="field"><span>Тип базы</span><select id="manual-mode"><option value="unknown">Пока не знаю</option><option value="file">Файловая</option><option value="server">Серверная</option></select></label>
+          </div>
+          <label class="field"><span id="manual-connection-label">Адрес, если известен</span><input type="text" id="manual-connection" maxlength="1500" spellcheck="false" autocomplete="off"></label>
+          <div><button type="button" id="add-base">Добавить базу</button></div>
+          <p id="manual-status" class="action-status" role="status" hidden></p>
+        </div>
+      </details>
     </section>
     <details id="registration-panel" class="box" hidden open><summary>Похожие записи баз</summary><div id="registration-matches" class="stack"></div></details>
     <section data-view="sources" class="stack" hidden>
@@ -153,22 +174,128 @@
         <div><button type="button" id="find-file-jr">Найти ЖР файловых баз</button></div>
         <div id="file-jr-results" class="stack" role="status" aria-live="polite"></div>
       </div>
-      <div class="inline"><label class="field"><span>Добавить источник</span><select id="new-source-type"><option value="tj">Технологический журнал</option><option value="jr">Нативный журнал регистрации</option><option value="source">Исходники 1С · каталог или Git</option><option value="sql">SQL Server / PostgreSQL</option><option value="rac">Кластер 1С · RAS/RAC</option><option value="os">Метрики узлов Windows / Linux</option></select></label><button type="button" id="add-source">Добавить</button></div>
+      <div class="inline"><label class="field"><span>Добавить источник</span><select id="new-source-type"><option value="tj">Технологический журнал</option><option value="jr">Нативный журнал регистрации</option><option value="source">Исходники 1С · каталог или Git</option><option value="sql">SQL Server / PostgreSQL</option><option value="rac">Кластер 1С · RAS/RAC</option><option value="os">Метрики узлов Windows / Linux</option><option value="client">Клиентский сеанс 1С · Testpilot</option><option value="apdex">Готовые измерения APDEX</option></select></label><button type="button" id="add-source">Добавить</button></div>
       <details class="box" id="source-export-help" hidden><summary>Помочь получить исходники</summary><div id="source-export-help-body" class="stack"></div></details>
       <div id="shared-connections" class="stack"></div>
       <div id="source-list" class="stack"></div>
       <p id="empty-sources" class="note">Источников пока нет. Можно сохранить выбранные базы и вместе с агентом подготовить необходимые данные.</p>
-      <p class="hint">Настройте только доступные источники. Сохранение не подключает системы и не запускает сбор. На следующем шаге можно отдельно проверить локальную готовность; подключение SQL и удалённый сбор выполняются агентом по разрешённому плану.</p>
-      <footer><button type="button" data-back="bases">Назад к базам</button><button type="button" class="primary" id="to-review">Проверить настройки</button></footer>
+      <p class="hint">Укажите доступные источники и сохраните профиль. Затем вернитесь в чат для проверки доступов и анализа.</p>
+      <footer><button type="button" data-back="bases">Назад к базам</button><button type="button" class="primary" id="to-review">К сохранению</button></footer>
     </section>
     <section data-view="review" class="stack" hidden>
       <div><h1 id="review-title">Сохранить настройки</h1><p class="sub" id="review-sub">Проверьте состав профиля. Исходные данные останутся по указанным адресам.</p></div>
       <dl id="saved-list"></dl>
       <div id="resource-impact" class="box stack" hidden></div>
       <div id="preflight-box" class="box stack"><div><button type="button" id="check-profile">Проверить локальную готовность</button></div><p class="note">Помощник проверит настройки и прочитает заголовки доступных локальных файлов. Период журналов и удалённые подключения проверяются отдельно.</p><div id="preflight-results" class="stack" role="status" aria-live="polite"></div></div>
-      <p class="hint" id="save-status">Сохранение не подтверждает доступность источников и не запускает расследование.</p>
-      <footer><button type="button" data-back="sources">Вернуться к источникам</button><button type="button" class="primary" id="save-profile">Сохранить и вернуться к агенту</button><button type="button" class="primary" id="close-helper" hidden>Закрыть помощник</button></footer>
+      <p class="hint" id="save-status" role="status">Проверьте выбранные базы и адреса источников перед сохранением.</p>
+      <footer><button type="button" data-back="sources">Вернуться к источникам</button><button type="button" class="primary" id="save-profile">Сохранить профиль</button><button type="button" class="primary" id="close-helper" hidden>Вернуться в чат</button></footer>
     </section>
+    <section data-view="observation" class="stack" hidden>
+      <div>
+        <h1>План наблюдения</h1>
+        <p class="sub">Выберите, что измерять и в каком окне. Сбор запускается отдельным действием из чата.</p>
+      </div>
+      <p id="observation-notice" class="action-status" role="status" hidden></p>
+      <form id="observation-form" class="stack">
+        <fieldset class="box stack" id="observation-fields">
+          <legend>Операция и данные</legend>
+          <label class="field"><span>Операция</span><input id="obs-operation" type="text" maxlength="512" required></label>
+          <div class="grid">
+            <label class="field"><span>С чего начинается замер</span><input id="obs-start-condition" type="text" maxlength="512" required></label>
+            <label class="field"><span>Что означает завершение</span><input id="obs-end-condition" type="text" maxlength="512" required></label>
+          </div>
+          <div class="grid">
+            <label class="field"><span>Начало окна со смещением UTC</span><input id="obs-start" type="text" maxlength="80" placeholder="2026-12-01T09:00:00+03:00" required></label>
+            <label class="field"><span>Конец окна со смещением UTC</span><input id="obs-end" type="text" maxlength="80" placeholder="2026-12-01T10:00:00+03:00" required></label>
+          </div>
+          <div class="stack"><h2>Источники наблюдения</h2><div id="obs-sources" class="stack"></div></div>
+          <div class="grid">
+            <label class="field"><span>Кто отвечает за наблюдение</span><input id="obs-owner" type="text" maxlength="512" required></label>
+            <label class="field"><span>Что проверить после замера</span><input id="obs-verification" type="text" maxlength="512" required></label>
+          </div>
+          <details>
+            <summary>Цель APDEX</summary>
+            <div class="stack">
+              <div class="grid">
+                <label class="field"><span>Целевое время, секунды</span><input id="obs-target" type="number" min="0" max="31536000" step="any"></label>
+                <label class="field"><span>Ревизия методики</span><input id="obs-method" type="text" maxlength="256"></label>
+              </div>
+              <label class="field"><span>Целевой APDEX от 0 до 1</span><input id="obs-score" type="number" min="0" max="1" step="any"></label>
+              <label class="field"><span>Почему подходит этот порог</span><input id="obs-target-reason" type="text" maxlength="512"></label>
+              <p class="note">Если цель ещё не согласована, оставьте порог пустым.</p>
+            </div>
+          </details>
+          <details>
+            <summary>Ограничения сбора</summary>
+            <div class="grid">
+              <label class="field"><span>Всего запусков сборщика ОС</span><input id="obs-runs" type="number" value="1" min="1" max="32" required></label>
+              <label class="field"><span>Общее время сборщика ОС, секунды</span><input id="obs-seconds" type="number" value="300" min="1" max="604800" required></label>
+              <label class="field"><span>Пауза между запусками, секунды</span><input id="obs-gap" type="number" value="0" min="0" max="86400" required></label>
+              <label class="field"><span>Предельный объём, КиБ</span><input id="obs-kib" type="number" value="8192" min="16" max="65536" step="0.0009765625" required></label>
+            </div>
+          </details>
+        </fieldset>
+        <p id="obs-save-status" class="action-status" role="status" hidden></p>
+        <footer>
+          <button type="button" id="close-observation">Вернуться в чат</button>
+          <button type="submit" class="primary" id="save-observation">Сохранить план</button>
+        </footer>
+      </form>
+    </section>
+    <aside id="setup-utilities" class="utilities stack" aria-label="Диагностика и хранение">
+      <details id="readiness-panel" class="box">
+        <summary id="readiness-title">Диагностика установки</summary>
+        <div class="stack">
+          <div id="readiness-results" role="status" aria-live="polite"></div>
+          <div><button type="button" id="run-demo" disabled>Проверить на синтетическом примере</button></div>
+          <p class="note">Пример SC-01 проверяет расчёт времени в очереди и длительности задания.</p>
+          <p id="demo-result" role="status" aria-live="polite" class="note"></p>
+        </div>
+      </details>
+      <details id="storage-panel" class="box">
+        <summary>Данные для ИИ и хранение</summary>
+        <div class="stack">
+          <div class="inline"><button type="button" id="storage-refresh">Обновить сведения</button></div>
+          <p id="storage-message" class="note" role="status" aria-live="polite" hidden></p>
+          <div id="storage-settings" class="stack" hidden>
+            <div class="stack">
+              <h2>Данные для ИИ</h2>
+              <p id="model-context-status" class="note"></p>
+              <ul id="model-context-categories" hidden></ul>
+              <details>
+                <summary>Пример очищенной выдачи</summary>
+                <p class="note">Учебный пример. Сеанс 01, ожидание 120 мс. Идентификатор сеанса заменён псевдонимом.</p>
+              </details>
+              <details id="model-context-credentials" hidden>
+                <summary>Ссылки на способы доступа</summary>
+                <ul id="credential-references" class="storage-rows"></ul>
+              </details>
+            </div>
+            <p id="storage-path" class="note"></p>
+            <h2>Сроки хранения</h2>
+            <p class="note">Срок задаётся в днях для этого локального хранилища. Пустое поле означает бессрочное хранение. Очистка начинается после подтверждения плана.</p>
+            <div id="storage-policies" class="grid"></div>
+          </div>
+          <div id="storage-materials" class="stack" hidden>
+            <h2>Материалы расследования</h2>
+            <p id="materials-location" class="note"></p>
+            <div id="material-filters" class="storage-filters" aria-label="Категории материалов"></div>
+            <label id="policy-for-cleanup" class="check"><input id="use-retention-policy" type="checkbox"><span>Учитывать сохранённый срок при предпросмотре</span></label>
+            <div id="report-actions"><button type="button" id="review-report-cleanup">Предпросмотр очистки истории отчётов</button></div>
+            <p id="materials-summary" class="note"></p>
+            <div class="box stack" id="cleanup-preview" tabindex="-1" hidden></div>
+            <details id="material-details" hidden>
+              <summary>Файлы и ссылки</summary>
+              <ul id="material-files" class="storage-rows"></ul>
+              <div class="inline" id="material-pages" hidden>
+                <button type="button" id="material-prev">Предыдущая страница</button>
+                <button type="button" id="material-next">Следующая страница</button>
+              </div>
+            </details>
+          </div>
+        </div>
+      </details>
+    </aside>
   </main>
   <script nonce="__CSP_NONCE__">
     (() => {
@@ -176,7 +303,7 @@
       const root = document.getElementById('source-app');
       const q = selector => root.querySelector(selector);
       const token = new URLSearchParams(location.hash.slice(1)).get('token') || '';
-      const typeNames = {tj:'Технологический журнал', jr:'Нативный журнал регистрации', source:'Исходники 1С', sql:'SQL Server / PostgreSQL', rac:'Кластер 1С · RAS/RAC', os:'Метрики узлов Windows / Linux'};
+      const typeNames = {tj:'Технологический журнал', jr:'Нативный журнал регистрации', source:'Исходники 1С', sql:'SQL Server / PostgreSQL', rac:'Кластер 1С · RAS/RAC', os:'Метрики узлов Windows / Linux', client:'Клиентский сеанс 1С · Testpilot', apdex:'Готовые измерения APDEX'};
       const modeNames = {file:'файловая', server:'серверная', unknown:'тип пока неизвестен'};
       let state = {schema_version:1, name:'', bases:[], sources:[]};
       let selected = new Set();
@@ -186,11 +313,23 @@
       let sourceHelp = null;
       let profileEtag = null;
       let readinessState = null;
+      let readinessLoading = false;
+      let editingReady = false;
+      let draftInfo = null;
+      let draftDirty = false;
+      const draftInputs = [
+        'starter-path', 'ras-endpoint', 'rac-executable', 'rac-container',
+        'manual-name', 'manual-mode', 'manual-connection'
+      ];
+      const discoveryPreview = {starter:null, ras:null};
+      const rasFeedback = new Map();
+      const sourceChecks = new Map();
+      const profileBaseLimit = 100;
       let busy = false;
       let editorProfile = null;
       let baseRegistrations = {};
-      const priorBaseLabels = {};
-      const starterDefaults = {};
+      let priorBaseLabels = {};
+      let starterDefaults = {};
       let discoveryResources = {nodes:[],clusters:[],connections:[]};
       let matches = [];
       let sourceSuggestions = [];
@@ -199,7 +338,7 @@
       let previousFileChecks = new Map();
       let connectionEdits = {};
       let bindingOverrides = {};
-      const journalDrafts = {};
+      let journalDrafts = {};
       let preparedProfile = null;
       let preparedImpact = null;
       let serial = 0;
@@ -215,15 +354,73 @@
       const serverOnly = type => ['sql','rac'].includes(type);
       const eligibleBases = type => selectedBases().filter(base => !serverOnly(type) || base.mode === 'server');
       const activeSources = () => state.sources.filter(source => !serverOnly(source.type) || eligibleBases(source.type).length);
+      const activeBaseIds = source => {
+        const eligible = new Set(eligibleBases(source.type).map(base => base.id));
+        return source.base_ids.filter(id => eligible.has(id));
+      };
+      const sourceIsInactive = source => serverOnly(source.type) &&
+        (!eligibleBases(source.type).length || source.base_ids.length > 0 && !activeBaseIds(source).length);
       const defaults = type => type === 'os' ? {transport:'local',duration_seconds:300,interval_seconds:1,role:'onec'} : type === 'sql' ? {engine:'postgresql',port:5432,databases:{}} : type === 'source' ? {kind:'catalog',match_status:'unknown'} : {};
 
-      function message(text, error=false) {
-        const box = q('#notice'); box.hidden = !text; box.textContent = text || ''; box.classList.toggle('error', error); box.setAttribute('role', error ? 'alert' : 'status');
+      function noticeAt(box, text, error=false) {
+        box.hidden = !text;
+        box.textContent = text || '';
+        box.classList.toggle('error', error);
+        box.setAttribute('role', error ? 'alert' : 'status');
+      }
+      function message(text, error=false) { noticeAt(q('#notice'), text, error); }
+      function syncDraftButtons() {
+        q('#draft-tools').hidden = !editingReady || Boolean(saved);
+        q('#save-draft').disabled = busy || !draftDirty;
+        q('#resume-draft').hidden = draftInfo?.status !== 'available' || draftDirty;
+        q('#resume-draft').disabled = busy;
+      }
+      function markDraftDirty() {
+        if (!draftDirty) noticeAt(q('#draft-status'), '');
+        draftDirty = true;
+        syncDraftButtons();
+      }
+      function draftForm() {
+        return {
+          step, view:{schema_version:1, name:state.name, bases:state.bases, sources:state.sources},
+          selected_base_ids:[...selected], editor_profile:editorProfile,
+          inputs:Object.fromEntries(draftInputs.map(id => [id, q('#' + id).value])),
+          connection_edits:connectionEdits, connection_bindings:bindingOverrides,
+          base_registrations:baseRegistrations, discovery_resources:discoveryResources,
+          journal_drafts:journalDrafts, prior_base_labels:priorBaseLabels
+        };
+      }
+      function restoreDraft(form) {
+        markChanged();
+        step = form.step;
+        state = form.view;
+        selected = new Set(form.selected_base_ids);
+        editorProfile = form.editor_profile;
+        baseRegistrations = form.base_registrations;
+        discoveryResources = form.discovery_resources;
+        connectionEdits = form.connection_edits;
+        bindingOverrides = form.connection_bindings;
+        journalDrafts = form.journal_drafts;
+        priorBaseLabels = form.prior_base_labels;
+        starterDefaults = {};
+        rasFeedback.clear();
+        for (const id of draftInputs) q('#' + id).value = form.inputs[id];
+        renderManualMode();
+        q('#environment-name').value = state.name;
+        renderBases();
+        if (step === 'sources') renderSources();
+        if (step === 'review') renderReview();
+        renderStep();
+        draftDirty = false;
+        syncDraftButtons();
       }
       function markChanged() {
+        markDraftDirty();
         saved=null;preparedProfile=null;preparedImpact=null;matches=[];sourceSuggestions=[];
         fileJournalResults=[];fileTjResults=[];previousFileChecks.clear();q('#file-jr-results').replaceChildren();q('#file-tj-results').replaceChildren();q('#preflight-results').replaceChildren();
         q('#registration-panel').hidden=true;q('#source-suggestions').replaceChildren();message('');
+        sourceChecks.clear();
+        root.querySelectorAll('[data-source-check-status]').forEach(box => noticeAt(box, ''));
       }
       function showChatTask() {
         const task = q('#investigation-task');
@@ -234,7 +431,7 @@
         if (!token) throw new Error('Откройте актуальную ссылку init из текущего чата. В этой вкладке нет ключа доступа.');
         const options = {method:data === undefined ? 'GET' : 'POST', cache:'no-store', credentials:'omit', headers:{Authorization:'Bearer ' + token}};
         if (data !== undefined) { options.headers['Content-Type'] = 'application/json'; options.body = JSON.stringify(data); }
-        if(['/api/profile','/api/profile-compose'].includes(route) && data!==undefined){
+        if(['/api/profile','/api/profile-compose','/api/profile-draft','/api/source-check','/api/observation-settings'].includes(route) && data!==undefined){
           if(profileEtag===null)throw new Error('Сначала загрузите профиль в актуальном окне init. Сохранение без ревизии не выполняется.');
           options.headers['If-Match']=profileEtag;
         }
@@ -250,19 +447,21 @@
         }
         return body;
       }
-      async function perform(action) {
+      async function perform(action, feedback=q('#notice')) {
         if (busy) return;
         busy = true; const locked=[...root.querySelectorAll('button,input,select,textarea')].map(node=>[node,node.disabled]);locked.forEach(([node])=>{node.disabled=true;});
         try { await action(); }
-        catch (error) { message(error.message, true); }
-        finally { busy = false; locked.forEach(([node,disabled])=>{node.disabled=disabled;}); syncDemoButton(); }
+        catch (error) { noticeAt(feedback, error.message, true); }
+        finally { busy = false; locked.forEach(([node,disabled])=>{node.disabled=disabled;}); syncDemoButton(); syncDraftButtons(); syncObservationForm(); }
       }
       function syncDemoButton(){q('#run-demo').disabled=busy || !readinessState?.capabilities.run_synthetic_demo || ['completed','damaged'].includes(readinessState?.demonstration.status);}
       function renderReadiness(data){
         readinessState=data;
         const titles={blocked:'Комплект требует восстановления',state_storage_blocked:'Проверьте служебное хранилище',needs_harness_confirmation:'Комплект проверен · подтверждение агента требуется'};
-        q('#readiness-title').textContent=titles[data.status] || 'Комплект готов к анализу файлов';
-        const box=q('#readiness-results');box.replaceChildren();
+        const box=q('#readiness-results');
+        box.classList.remove('error');
+        box.setAttribute('role', 'status');
+        box.replaceChildren(element('strong', titles[data.status] || 'Установка готова к анализу файлов'));
         const names={runtime:'Локальные инструменты',instructions:'Инструкции и навыки',catalogues:'Шаблоны и справка',knowledge:'База знаний',demo:'Комплектный пример',bundle:'Поставка'};
         data.checks.forEach(item=>box.append(element('p',(names[item.id] || 'Компонент')+': '+(item.status==='ready'?'готово':'требуется восстановление полной совместимой поставки'),'note')));
         if(data.knowledge.status==='ready')box.append(element('p','База знаний: '+data.knowledge.cards+' карточек, ревизия '+data.knowledge.revision+'. Локальный поиск проверен.','note'));
@@ -272,8 +471,8 @@
         box.append(element('p',data.specialized.sql==='not_applicable'?'SQL и RAC неприменимы к выбранным файловым базам.':'SQL и RAC не проверялись; для анализа предоставленных файлов они не обязательны.','note'));
         if(data.profile.status==='invalid')box.append(element('p','Сохранённые настройки повреждены или недоступны. Вернитесь к агенту для разбора; прежние данные сохраняются.','hint'));
         const demo=data.demonstration;
-        q('#demo-result').textContent=demo.status==='completed'?'Синтетический SC-01 проверен: очередь '+demo.durations_seconds.queue+' с, выполнение '+demo.durations_seconds.execution+' с. Случай '+demo.case_id+'. Причину по этим отметкам установить нельзя; продолжите с агентом.':demo.status==='damaged'?'Сохранённый результат примера повреждён. Агенту нужно проверить свидетельства; автоматического повторного запуска нет.':'';
-        q('#run-demo').textContent=demo.status==='completed'?'Пример проверен':'Проверить на примере';
+        noticeAt(q('#demo-result'), demo.status==='completed'?'Синтетический SC-01 проверен: очередь '+demo.durations_seconds.queue+' с, выполнение '+demo.durations_seconds.execution+' с. Случай '+demo.case_id+'. Причину по этим отметкам установить нельзя; продолжите с агентом.':demo.status==='damaged'?'Сохранённый результат примера повреждён. Агенту нужно проверить свидетельства; автоматического повторного запуска нет.':'', demo.status==='damaged');
+        q('#run-demo').textContent=demo.status==='completed'?'Пример проверен':'Проверить на синтетическом примере';
         syncDemoButton();
       }
       function element(tag, text, className) { const node = document.createElement(tag); if (text !== undefined) node.textContent = text; if (className) node.className = className; return node; }
@@ -284,7 +483,6 @@
       const number = value => ruNumber.format(value);
       const bytes = value => number(value) + ' байт';
       const storageRequest = (action, data={}) => api('/api/storage', {action, ...data});
-      let storageOpened = false;
       let materialCategory = 'reports';
       let materials = null;
 
@@ -328,9 +526,26 @@
         row.append(label, button);
         return row;
       }
+      function renderModelContext(data) {
+        const names = {case:'Расчёты расследования', tj:'Технологический журнал', jr:'Журнал регистрации',
+          comparison:'Сравнение замеров', apdex:'APDEX', os:'Метрики ОС', client:'Клиентские измерения'};
+        const statuses = {approval_required:'Категории ещё не согласованы.',
+          configured:'Политика выдачи сохранена.', review_required:'Сохранённую политику нужно повторно проверить.',
+          unavailable:'Сведения о политике сейчас недоступны.'};
+        const revision = data.profile_revision === null ? '' : 'Профиль ' + data.profile_revision + '. ';
+        const policy = data.policy.revision ? ' Ревизия политики ' + data.policy.revision + '.' : '';
+        q('#model-context-status').textContent = revision + statuses[data.status] + policy;
+        const categories = q('#model-context-categories');
+        categories.replaceChildren(...data.policy.categories.map(category => element('li', names[category])));
+        categories.hidden = !data.policy.categories.length;
+        const labels = {rac:'RAS', sql:'СУБД'};
+        q('#credential-references').replaceChildren(...data.credential_references.map(
+          item => element('li', (labels[item.kind] || item.kind) + ' · ' + item.reference)));
+        q('#model-context-credentials').hidden = !data.credential_references.length;
+      }
       async function openStorage() {
         const settings = await api('/api/storage');
-        storageOpened = true;
+        renderModelContext(settings.model_context);
         q('#storage-path').textContent = 'Локальное хранилище · ' + settings.state_dir;
         q('#storage-policies').replaceChildren(...Object.entries(policyNames).map(([category]) => renderStoragePolicy(category, settings.policies[category])));
         q('#storage-settings').hidden = false;
@@ -442,10 +657,10 @@
         actions.append(approval, cancel); box.append(actions);
         box.hidden = false; box.focus();
       }
-      function field(labelText, value, onInput, placeholder='') {
+      function field(labelText, value, onInput, placeholder='', dirty=true) {
         const label = element('label', undefined, 'field'); label.append(element('span',labelText));
         const input = document.createElement('input'); input.type = 'text'; input.value = value || ''; input.maxLength = 1500; input.autocomplete = 'off'; input.spellcheck = false; input.placeholder = placeholder;
-        input.addEventListener('input', () => { markChanged(); onInput(input.value); }); label.append(input); return label;
+        input.addEventListener('input', () => { if (dirty) markChanged(); onInput(input.value); }); label.append(input); return label;
       }
       function choice(labelText,items,value,onChange,dirty=true) {
         const label=element('label',undefined,'field'); label.append(element('span',labelText)); const select=document.createElement('select');select.setAttribute('aria-label',labelText);
@@ -519,7 +734,7 @@
       function sharedPanels() {
         const groups=new Map();
         const add=(id,bids,sid)=>{if(!id)return;const group=groups.get(id) || {bases:new Set(),sources:new Set()};bids.forEach(b=>group.bases.add(b));if(sid)group.sources.add(sid);groups.set(id,group);};
-        activeSources().filter(sharedSource).forEach(source=>add(sourceConnectionId(source),source.base_ids.filter(id=>selected.has(id)),source.id));
+        activeSources().filter(sharedSource).forEach(source=>add(sourceConnectionId(source),activeBaseIds(source),source.id));
         (editorProfile?.bases || []).filter(base=>selected.has(base.id) && !Object.hasOwn(base.connection_parameters,'file_path') && connectionDraft(base.connection_id)?.address).forEach(base=>add(base.connection_id,[base.id],null));
         const box=q('#shared-connections');box.replaceChildren();const visible=new Set();
         groups.forEach((group,id)=>{if(group.bases.size<2 && group.sources.size<2)return;const connection=connectionDraft(id);if(!connection)return;
@@ -535,14 +750,32 @@
       }
       async function prepareProfile({baseMerge=null,selectionOnly=false,decisions=null}={}) {
         if(baseMerge){const ids=new Set([baseMerge.keep_id,...baseMerge.remove_ids]);for(const source of state.sources){if(source.type!=='sql')continue;const names=new Set(Object.entries(source.settings.databases || {}).filter(([id,name])=>ids.has(id) && name).map(([,name])=>name));if(names.size>1)throw new Error('Для объединяемых записей указаны разные имена SQL-базы. Сначала уточните соответствие в настройках источника.');}}
-        const view=payload();if(selectionOnly)view.sources=view.sources.filter(source=>source.base_ids.length && (['sql','rac','os'].includes(source.type) || source.path));
+        const view=payload();
+        if (selectionOnly) view.sources = view.sources.filter(source => source.base_ids.length &&
+          (source.type === 'client' ? source.settings.port && source.settings.python : ['sql','rac','os'].includes(source.type) || source.path));
         const sourceIds=new Set(view.sources.map(source=>source.id));
         const request={view,draft_profile:editorProfile,connection_edits:connectionEdits,connection_bindings:Object.fromEntries(Object.entries(bindingOverrides).filter(([id])=>sourceIds.has(id))),base_registrations:Object.fromEntries(Object.entries(baseRegistrations).filter(([id])=>selected.has(id))),discovery_resources:discoveryResources};
         if(baseMerge)request.base_merge=baseMerge;if(decisions)request.registration_decisions=decisions;
         const result=await api('/api/profile-compose',request);
+        if (baseMerge || decisions) markDraftDirty();
         if(baseMerge)applyBaseMerge(baseMerge,result.profile);
         preparedProfile=selectionOnly?null:result.profile;preparedImpact=result.impact;mergeEditor(result.profile);connectionEdits={};sourceIds.forEach(id=>delete bindingOverrides[id]);discoveryResources={nodes:[],clusters:[],connections:[]};
-        for(const key of ['bases','sources']){const rows=new Map(result.editor.view[key].map(row=>[row.id,row]));state[key]=state[key].map(row=>rows.get(row.id) || row);}
+        const bases = new Map(result.editor.view.bases.map(row => [row.id, row]));
+        state.bases = state.bases.map(row => bases.get(row.id) || row);
+        const sources = new Map(result.editor.view.sources.map(row => [row.id, row]));
+        state.sources = state.sources.map(row => {
+          const compiled = sources.get(row.id);
+          if (!compiled || !serverOnly(row.type)) return compiled || row;
+          const active = new Set(activeBaseIds(row));
+          const inactive = row.base_ids.filter(id => !active.has(id));
+          const settings = {...compiled.settings};
+          if (settings.databases && inactive.length) {
+            for (const id of inactive) {
+              if (Object.hasOwn(row.settings.databases || {}, id)) settings.databases[id] = row.settings.databases[id];
+            }
+          }
+          return {...compiled, base_ids:[...compiled.base_ids, ...inactive], settings};
+        });
         result.profile.bases.forEach(base=>{if(base.registrations)baseRegistrations[base.id]=base.registrations;});
         matches=result.matches.groups;sourceSuggestions=result.source_suggestions;renderBases();renderMatches();renderSuggestions();return result;
       }
@@ -570,6 +803,74 @@
         state.bases=state.bases.filter(base=>!removed.has(base.id));removed.forEach(id=>{selected.delete(id);delete baseRegistrations[id];});
         for(const source of state.sources){source.base_ids=[...new Set(source.base_ids.map(id=>removed.has(id)?merge.keep_id:id))];if(source.settings.databases)source.settings.databases=Object.fromEntries(Object.entries(source.settings.databases).map(([id,name])=>[removed.has(id)?merge.keep_id:id,name]));}
       }
+      function displayBaseName(base) {
+        if (base.mode !== 'server' || !/^Srvr\s*=/i.test(base.name)) return base.name;
+        const ref = /(?:^|;)\s*Ref\s*=\s*(?:"((?:[^"]|"")*)"|([^;]+))/i.exec(base.connection);
+        return ref ? (ref[1] ?? ref[2]).trim().replaceAll('""', '"') : base.name;
+      }
+      function renderDiscovery(kind, resetScroll=false) {
+        const found = discoveryPreview[kind];
+        const results = q('#' + kind + '-results');
+        results.hidden = !found?.bases.length;
+        const list = q('#' + kind + '-candidates');
+        const scroll = resetScroll ? 0 : list.scrollTop;
+        list.replaceChildren();
+        if (results.hidden) return;
+
+        const filter = q('#' + kind + '-filter');
+        const terms = filter.value.trim().toLocaleLowerCase('ru').split(/\s+/).filter(Boolean);
+        const visible = found.bases.filter(base => {
+          const searchable = [base.name, base.connection, modeNames[base.mode]].join(' ').toLocaleLowerCase('ru');
+          return terms.every(term => searchable.includes(term));
+        });
+        const count = q('#' + kind + '-count');
+        count.textContent = visible.length ? 'Показано ' + visible.length + ' из ' + found.bases.length : 'По этому запросу нет баз.';
+        list.hidden = !visible.length;
+        const rows = document.createDocumentFragment();
+        visible.forEach(base => {
+          const row = element('li', undefined, 'candidate');
+          const content = element('div');
+          const name = displayBaseName(base);
+          content.append(element('strong', name), element('p', base.connection || modeNames[base.mode], 'note'));
+          const chosen = selected.has(base.id);
+          const choose = element('button', chosen ? 'В профиле' : 'Выбрать');
+          choose.type = 'button';
+          choose.disabled = chosen;
+          choose.setAttribute('aria-label', (chosen ? 'В профиле: ' : 'Выбрать ') + name);
+          choose.addEventListener('click', () => {
+            if (busy || selected.has(base.id)) return;
+            const status = q('#' + kind + '-status');
+            if (selected.size >= profileBaseLimit) {
+              noticeAt(status, 'В профиле уже 100 баз. Уберите одну, чтобы добавить другую.', true);
+              return;
+            }
+            markChanged();
+            acceptDiscovery({bases:[base], registrations:{[base.id]:found.registrations?.[base.id] || []}, resources:found.resources});
+            renderBases();
+            noticeAt(status, 'Выбрана база ' + name + '.');
+            filter.focus({preventScroll:true});
+          });
+          row.append(content, choose);
+          rows.append(row);
+        });
+        list.append(rows);
+        list.scrollTop = scroll;
+      }
+      function showDiscovery(kind, found) {
+        discoveryPreview[kind] = found;
+        q('#' + kind + '-filter').value = '';
+        renderDiscovery(kind, true);
+        if (!found) return;
+        noticeAt(q('#' + kind + '-status'), found.bases.length ? '' : 'В списке не найдено баз.');
+        if (found.bases.length) requestAnimationFrame(() => {
+          if (discoveryPreview[kind] === found) q('#' + kind + '-filter').focus();
+        });
+      }
+      function setRasFeedback(baseId, text, error=false) {
+        rasFeedback.set(baseId, {text, error});
+        const status = q('[data-ras-status="' + CSS.escape(baseId) + '"]');
+        if (status) noticeAt(status, text, error);
+      }
       function acceptDiscovery(found) {
         for(const kind of ['nodes','clusters','connections']){const rows=new Map(discoveryResources[kind].map(row=>[row.id,row]));(found.resources?.[kind] || []).forEach(row=>rows.set(row.id,row));discoveryResources[kind]=[...rows.values()];}
         for(const [id,records] of Object.entries(found.registrations || {})){const previous=baseRegistrations[id] || editorProfile?.bases.find(base=>base.id===id)?.registrations || [];const key=r=>r.kind==='starter'?JSON.stringify([r.kind,r.source_path,r.entry_id || r.entry_name]):JSON.stringify([r.kind,r.endpoint,r.cluster_id,r.infobase_id,r.docker_container,r.executable]);const rows=new Map(previous.map(row=>[key(row),row]));records.forEach(row=>{rows.set(key(row),row);if(row.kind==='starter')starterDefaults[id]=row;});baseRegistrations[id]=[...rows.values()];}
@@ -585,37 +886,85 @@
       }
       function renderSuggestions() {
         const box=q('#source-suggestions');box.replaceChildren();
-        sourceSuggestions.filter(item=>item.base_ids.some(id=>selected.has(id))).forEach(item=>{const panel=element('div',undefined,'box stack');panel.append(element('strong','СУБД из свойств выбранной ИБ'),element('p',item.settings.engine+' · '+item.host+' · '+item.base_ids.map(id=>baseName(id)+': '+item.settings.databases[id]).join('; '),'note'),element('p','Порт предложен по умолчанию: '+item.settings.port+'. Проверьте порт и доступ из среды агента'+(item.namespace?' · свойства прочитаны из контейнера '+item.namespace:'')+'. Существующие источники не меняются.','note'));const add=element('button','Использовать для нового источника SQL');add.type='button';add.dataset.sqlSuggestion='true';add.addEventListener('click',()=>{markChanged();const source={id:nextId('source'),type:'sql',path:'',host:item.host,base_ids:item.base_ids.filter(id=>selected.has(id)),settings:structuredClone(item.settings)};state.sources.push(source);sourceSuggestions=sourceSuggestions.filter(row=>row!==item);renderSuggestions();renderSources(source.id);});panel.append(add);box.append(panel);});
+        sourceSuggestions.filter(item=>item.base_ids.some(id=>selected.has(id))).forEach(item=>{const panel=element('div',undefined,'box stack');panel.append(element('strong',item.basis==='reported_windows_com_info' ? 'СУБД из COMConnector' : 'СУБД из свойств выбранной ИБ'),element('p',item.settings.engine+' · '+item.host+' · '+item.base_ids.map(id=>baseName(id)+': '+item.settings.databases[id]).join('; '),'note'),element('p','Порт предложен по умолчанию: '+item.settings.port+'. Проверьте порт и доступ из среды агента'+(item.namespace?' · свойства прочитаны из контейнера '+item.namespace:'')+'. Существующие источники не меняются.','note'));const add=element('button','Использовать для нового источника SQL');add.type='button';add.dataset.sqlSuggestion='true';add.addEventListener('click',()=>{markChanged();const source={id:nextId('source'),type:'sql',path:'',host:item.host,base_ids:item.base_ids.filter(id=>selected.has(id)),settings:structuredClone(item.settings)};state.sources.push(source);sourceSuggestions=sourceSuggestions.filter(row=>row!==item);renderSuggestions();renderSources(source.id);});panel.append(add);box.append(panel);});
       }
-      function pruneBindings() {
-        state.sources.forEach(source => { const ids = new Set(eligibleBases(source.type).map(base => base.id)); source.base_ids = source.base_ids.filter(id => ids.has(id)); });
+      function removeBaseBindings(baseId) {
+        for (const source of state.sources) {
+          source.base_ids = source.base_ids.filter(id => id !== baseId);
+          if (source.settings.databases) delete source.settings.databases[baseId];
+        }
       }
       function renderBases() {
         const openRows=new Set([...q('#base-list').querySelectorAll('details[open]')].map(node=>node.dataset.editBase));
         const box = q('#base-list'); box.replaceChildren();
-        state.bases.forEach(base => {
+        selectedBases().forEach(base => {
           const row = element('div',undefined,'base'); row.dataset.baseId = base.id;
-          const label = element('label',undefined,'check');
-          const check = document.createElement('input'); check.type = 'checkbox'; check.checked = selected.has(base.id); check.dataset.selectBase = base.id;
-          check.addEventListener('change', () => { markChanged(); if (check.checked) selected.add(base.id); else selected.delete(base.id); pruneBindings(); renderBases(); renderSources(); });
-          const text = element('span'); text.append(element('span',base.name,'base-title'),element('span',modeNames[base.mode] + (base.connection ? ' · ' + base.connection : ' · адрес не указан'),'base-info'));
+          const text = element('div');
+          text.append(element('span',displayBaseName(base),'base-title'),element('span',modeNames[base.mode] + (base.connection ? ' · ' + base.connection : ' · адрес не указан'),'base-info'));
           const registrations=baseRegistrations[base.id] || editorProfile?.bases.find(item=>item.id===base.id)?.registrations || [];
           if(registrations.length)text.append(element('span','Сохранённые ссылки: '+[...new Set(registrations.map(item=>item.kind==='starter'?'список '+item.source_path.split(/[\\/]/).pop():'RAS '+item.endpoint))].join('; '),'base-info'));
           const origin=editorProfile?.bases.find(item=>item.id===base.id);if(origin?.mode_origin.origin==='user_override' || origin?.connection_origin.origin==='user_override')text.append(element('span','Параметры исправлены пользователем.','base-info'));
-          label.append(check,text);const body=element('div',undefined,'base-body');body.append(label);
+          const body=element('div',undefined,'base-body');body.append(text);
           const edit=element('details');edit.dataset.editBase=base.id;edit.open=openRows.has(base.id);edit.append(element('summary','Параметры базы'));const fields=element('div',undefined,'stack');
-          fields.append(field('Название',base.name,value=>{base.name=value;}),choice('Тип базы',[['unknown','Пока не знаю'],['file','Файловая'],['server','Серверная']],base.mode,value=>{base.mode=value;pruneBindings();renderBases();renderSources();}),field('Каталог или параметры соединения',base.connection,value=>{base.connection=value;}),element('p','Файловая: D:\\Bases\\Main или \\\\server\\share\\Main. Серверная: Srvr=server:1541;Ref=base. Web-публикация: https://server/base/ — тип хранения может оставаться неизвестным. Без паролей.','note'));
+          fields.append(field('Название',base.name,value=>{base.name=value;}),choice('Тип базы',[['unknown','Пока не знаю'],['file','Файловая'],['server','Серверная']],base.mode,value=>{base.mode=value;setRasFeedback(base.id,'');renderBases();renderSources();}),field('Каталог или параметры соединения',base.connection,value=>{base.connection=value;setRasFeedback(base.id,'');}),element('p','Файловая: D:\\Bases\\Main или \\\\server\\share\\Main. Серверная: Srvr=server:1541;Ref=base. Web-публикация: https://server/base/ — тип хранения может оставаться неизвестным. Без паролей.','note'));
           const refreshed=starterDefaults[base.id] || (baseRegistrations[base.id] || []).filter(item=>item.kind==='starter').at(-1);
-          if(refreshed && (refreshed.mode!==base.mode || refreshed.connection!==base.connection)){const apply=element('button','Применить параметры из списка');apply.type='button';apply.addEventListener('click',()=>{markChanged();base.mode=refreshed.mode;base.connection=refreshed.connection;acceptDiscovery({bases:[],registrations:{[base.id]:[refreshed]}});pruneBindings();renderBases();renderSources();});fields.append(element('p','В прочитанном списке: '+modeNames[refreshed.mode]+' · '+refreshed.connection,'note'),apply);}
+          if(refreshed && (refreshed.mode!==base.mode || refreshed.connection!==base.connection)){const apply=element('button','Применить параметры из списка');apply.type='button';apply.addEventListener('click',()=>{markChanged();base.mode=refreshed.mode;base.connection=refreshed.connection;acceptDiscovery({bases:[],registrations:{[base.id]:[refreshed]}});renderBases();renderSources();});fields.append(element('p','В прочитанном списке: '+modeNames[refreshed.mode]+' · '+refreshed.connection,'note'),apply);}
           const ras=registrations.filter(item=>item.kind==='ras' || item.kind==='ras_info').at(-1);
-          if(ras){const inspect=element('button','Прочитать свойства этой ИБ из RAS');inspect.type='button';inspect.dataset.rasInfo=base.id;inspect.addEventListener('click',()=>perform(async()=>{const found=await api('/api/ras',{endpoint:ras.endpoint,executable:ras.executable,docker_container:ras.docker_container,cluster:ras.cluster_id,infobase:ras.infobase_id});markChanged();const records=Object.values(found.registrations)[0];acceptDiscovery({...found,bases:[],registrations:{[base.id]:records}});await prepareProfile({selectionOnly:true});message('Свойства выбранной ИБ прочитаны. SQL не подключался; доступные параметры предложены на шаге источников.');}));fields.append(inspect);const info=registrations.filter(item=>item.kind==='ras_info').at(-1);if(info)fields.append(element('p','Свойства RAS: '+['dbms','db-server','db-name'].map(key=>key+' = '+(info.properties[key] || 'неизвестно')).join('; '),'note'));}
+          if (ras && base.mode === 'server') {
+            const status = element('p', undefined, 'action-status');
+            status.dataset.rasStatus = base.id;
+            const previous = rasFeedback.get(base.id);
+            noticeAt(status, previous?.text, previous?.error);
+            function propertyAction(buttonLabel, reader, method) {
+              const inspect = element('button', buttonLabel);
+              inspect.type = 'button';
+              inspect.dataset[method === 'ras' ? 'rasInfo' : 'comInfo'] = base.id;
+              inspect.addEventListener('click', () => perform(async () => {
+                inspect.textContent = 'Читаю свойства…';
+                setRasFeedback(base.id, 'Запрашиваю свойства ИБ через ' + reader + '.');
+                try {
+                  const request = {endpoint:ras.endpoint, executable:ras.executable, docker_container:ras.docker_container, cluster:ras.cluster_id, infobase:ras.infobase_id};
+                  if (method !== 'ras') request.properties_via = method;
+                  const found = await api('/api/ras', request);
+                  const records = Object.values(found.registrations)[0];
+                  markChanged();
+                  acceptDiscovery({...found, bases:[], registrations:{[base.id]:records}});
+                  const result = await prepareProfile({selectionOnly:true});
+                  const suggested = result.source_suggestions.some(item => item.base_ids.includes(base.id));
+                  setRasFeedback(base.id, suggested ? 'Свойства прочитаны. Проверьте предложение в разделе «Источники».' : 'Свойства прочитаны.');
+                } catch (error) {
+                  setRasFeedback(base.id, error.message, true);
+                } finally {
+                  inspect.textContent = buttonLabel;
+                }
+              }));
+              return inspect;
+            }
+            fields.append(propertyAction('Прочитать свойства этой ИБ из RAS', 'RAS', 'ras'));
+            if (sourceHelp?.windows_properties && !ras.docker_container) {
+              fields.append(propertyAction('Прочитать через учётную запись Windows', 'COMConnector', 'windows-com'));
+            }
+            fields.append(status);
+            const info = registrations.filter(item => ['ras_info','windows_com_info'].includes(item.kind)).at(-1);
+            if (info) {
+              const details = [['СУБД', 'dbms'], ['Сервер', 'db-server'], ['База СУБД', 'db-name']];
+              const reader = info.kind === 'windows_com_info' ? 'COMConnector' : 'RAS';
+              fields.append(element('p', reader + ' · ' + details.map(([label,key]) => label + ' · ' + (info.properties[key] || 'неизвестно')).join(' / '), 'note'));
+            }
+          }
           edit.append(fields);body.append(edit);
           const remove = element('button','Убрать','link'); remove.type = 'button'; remove.setAttribute('aria-label','Убрать базу ' + base.name);
-          remove.addEventListener('click', () => { markChanged();priorBaseLabels[base.id]=baseName(base.id); selected.delete(base.id); state.bases = state.bases.filter(item => item.id !== base.id); pruneBindings(); renderBases(); renderSources(); });
+          remove.addEventListener('click', () => { markChanged();priorBaseLabels[base.id]=baseName(base.id); selected.delete(base.id); rasFeedback.delete(base.id); state.bases = state.bases.filter(item => item.id !== base.id); removeBaseBindings(base.id); renderBases(); renderSources(); });
           row.append(body,remove); box.append(row);
         });
-        q('#empty-bases').hidden = !!state.bases.length;
-        q('#base-count').textContent = 'Выбрано: ' + selected.size;
+        q('#empty-bases').hidden = Boolean(selected.size);
+        q('#sources-without-base').parentElement.hidden = Boolean(selected.size);
+        q('#to-sources').hidden = !selected.size;
+        q('#base-count').textContent = 'Выбрано ' + selected.size;
+        q('#match-bases').parentElement.hidden = selected.size < 2;
+        q('#match-bases').hidden = selected.size < 2;
+        renderDiscovery('starter');
+        renderDiscovery('ras');
       }
       function hintFor(source) {
         if (source.type === 'tj') return 'Укажите каталог ТЖ нужных процессов. Для файловой базы это клиентские или терминальные процессы; общие узлы серверных баз можно связать с несколькими ИБ.';
@@ -731,6 +1080,146 @@
           box.append(card);
         }
       }
+      const sourceCheckLabels = {
+        observed:'Соединение подтверждено',
+        unavailable:'Соединение или права не подтверждены',
+        credential_reference_unresolved:'Для проверки требуется доступ по ссылке на учётные данные',
+        configuration_required:'Укажите адрес и имя базы СУБД',
+        not_found:'Путь не найден',
+        access_denied:'Доступ запрещён',
+        file_busy:'Файл занят',
+        header_seen:'Заголовок прочитан',
+        recognized:'Формат распознан',
+        requires_explicit_git_snapshot:'Для Git нужен снимок выбранной ревизии',
+        remote_prerequisites_not_checked:'Удалённый доступ требует отдельной проверки',
+        separate_access_required:'Для этого адреса требуется отдельная проверка доступа',
+        local_collector_available:'Локальный сборщик доступен',
+        check_unavailable:'Проверку выполнить не удалось',
+        cancelled:'Проверка отменена',
+        client_endpoint_verified:'Локальный порт и сборка TestClient подтверждены',
+        client_build_changed:'На локальном порту обнаружена другая сборка TestClient',
+        client_endpoint_unavailable:'Подготовленный TestClient на локальном порту не подтверждён',
+        inventory:'Формат замеров распознан',
+        empty:'Для выбранной операции замеры отсутствуют'
+      };
+      const sqlcmdRequirement = 'Укажите SQLCMD 18 (ODBC) или SQLCMD Go 1.10.x';
+      const sourceCheckReasons = {
+        connection_unavailable:'Не удалось подключиться к СУБД по указанному адресу и порту',
+        authentication_refused:'Сервер отклонил вход с указанной учётной записью',
+        tls_certificate_name_mismatch:'Имя SQL-сервера расходится с сертификатом TLS. Укажите DNS-имя из сертификата СУБД.',
+        permission_denied:'Учётной записи не хватает прав для этой проверки',
+        infobase_admin_required:'Для чтения свойств нужны права администратора этой ИБ',
+        statements_unavailable:'Представление статистики запросов PostgreSQL недоступно',
+        credential_profile_unavailable:'Для проверки требуется настроить способ входа в СУБД',
+        unsupported_client_profile:sqlcmdRequirement,
+        unsupported_sqlcmd_variant:sqlcmdRequirement,
+        unsupported_sqlcmd_version:sqlcmdRequirement
+      };
+      function renderSourceCheck(box, result) {
+        if (!result) {
+          noticeAt(box, '');
+          return;
+        }
+        const observation = result.observation;
+        const parts = [observation ? 'Проверка выполнена' :
+          sourceCheckReasons[result.reason] || sourceCheckLabels[result.status] || result.status];
+        if (result.platform_build) parts.push('Сборка ' + result.platform_build);
+        if (Number.isInteger(result.measurement_count)) {
+          parts.push('Замеров ' + result.measurement_count + ' · операций ' + result.operation_count);
+        }
+        const c = result.capabilities;
+        if (c) {
+          const flag = value => value === true ? 'есть' : value === false ? 'нет' : 'неизвестно';
+          if (c.engine === 'sqlserver') {
+            parts.push('Права на показатели сервера — ' + flag(c.server_read),
+              'Права на показатели базы — ' + flag(c.database_read),
+              'Состояние Query Store — ' + (c.query_store || 'неизвестно'));
+          } else {
+            parts.push('Видимость всех сеансов — ' + flag(c.all_stats),
+              'Отслеживание активности — ' + flag(c.tracks_activity),
+              'Накопительная статистика — ' + flag(c.tracks_counts),
+              'Представление pg_stat_statements — ' + flag(c.statements_visible));
+          }
+        }
+        if (observation) {
+          parts.push(observation.row_count ? 'Получено записей ' + observation.row_count : 'В доступной выборке записей нет');
+          if (observation.rows_may_be_truncated) parts.push('Достигнут лимит выборки.');
+          if (observation.visibility === 'permission_limited_or_unknown') parts.push('Видимость данных ограничена или неизвестна.');
+          if (observation.temporal_scope === 'cumulative_not_event_history') {
+            parts.push('Счётчики накоплены с момента последнего сброса.');
+          }
+          if (observation.window) {
+            parts.push('Состояние Query Store — ' + (observation.query_store_state || 'неизвестно'),
+              'Проверяемый период ' + observation.window.start + ' — ' + observation.window.end,
+              'Агрегаты пересекающихся интервалов. Покрытие периода неизвестно.',
+              'Идентификаторов планов ' + observation.plan_id_count + '. Для текста планов нужен отдельный источник.');
+          }
+        }
+        noticeAt(box, parts.join('. '), ['unavailable','access_denied','not_found','check_unavailable','client_endpoint_unavailable','client_build_changed'].includes(result.status));
+      }
+      const sqlCheckChoices = {
+        sqlserver: [['capabilities','Соединение и права'], ['requests','Текущие запросы'], ['waits','Ожидания'],
+          ['locks','Блокировки'], ['query_store','Статистика Query Store за период']],
+        postgresql: [['capabilities','Соединение и права'], ['activity','Текущая активность и ожидания'],
+          ['locks','Блокировки'], ['database_stats','Счётчики базы'], ['statements','Накопленная статистика запросов']]
+      };
+      function sourceCheckTools(source) {
+        const row = element('div',undefined,'stack');
+        const box = element('p',undefined,'action-status');
+        box.dataset.sourceCheckStatus = source.id;
+        const sql = source.type === 'sql';
+        const bases = activeBaseIds(source);
+        let base = sql && bases.length === 1 ? bases[0] : null;
+        let query = 'capabilities';
+        const period = {start:'', end:''};
+        const key = () => JSON.stringify([source.id, base, query, query === 'query_store' ? period : null]);
+        const showResult = () => renderSourceCheck(box, sourceChecks.get(key()));
+        if (sql && bases.length > 1) {
+          row.append(choice('ИБ для проверки СУБД',[['','Выберите ИБ'], ...bases.map(id => [id, baseName(id)])],
+            '', value => {
+              base = value || null;
+              showResult();
+            }, false));
+        }
+        if (sql) {
+          const dates = element('div',undefined,'stack');
+          dates.hidden = true;
+          const setDate = part => value => { period[part] = value.trim(); showResult(); };
+          dates.append(field('Начало периода с часовым поясом','',setDate('start'),'2026-11-26T08:00:00+03:00',false),
+            field('Конец периода с часовым поясом','',setDate('end'),'2026-11-26T09:00:00+03:00',false));
+          const connection = connectionDraft(sourceConnectionId(source));
+          const engine = connection?.settings.engine ?? source.settings.engine;
+          row.append(choice('Что проверить',sqlCheckChoices[engine],query,value => {
+            query = value;
+            dates.hidden = value !== 'query_store';
+            showResult();
+          },false), dates);
+        }
+        const inspect = element('button','Проверить источник');
+        inspect.type = 'button';
+        inspect.dataset.checkSource = source.id;
+        inspect.addEventListener('click', () => perform(async () => {
+          if (sql && !base) throw new Error('Выберите ИБ для проверки СУБД.');
+          const view = payload(source.id);
+          const selected = view.sources[0];
+          if (!selected?.base_ids.length) throw new Error('Укажите применимую ИБ для этой карточки.');
+          view.bases = view.bases.filter(item => selected.base_ids.includes(item.id));
+          const request = {view, source_id:source.id, base_id:base, expected_investigation_revision:investigation?.revision ?? null};
+          if (sql && query !== 'capabilities') request.query = query;
+          if (query === 'query_store') {
+            if (!period.start || !period.end) throw new Error('Укажите начало и конец периода Query Store с часовым поясом.');
+            request.window = {...period};
+          }
+          const checkKey = key();
+          noticeAt(box, 'Проверяю выбранный источник…');
+          const result = await api('/api/source-check', request);
+          sourceChecks.set(checkKey, result);
+          showResult();
+        }, box));
+        showResult();
+        row.append(inspect, box);
+        return row;
+      }
       function renderSources(openId) {
         renderFileJournals();renderFileTj();
         const exportHelp=sourceHelp?.sources.source.export_help;const exportPanel=q('#source-export-help');exportPanel.hidden=!exportHelp;
@@ -767,22 +1256,25 @@
           const bindings = element('fieldset'); bindings.append(element('legend','Относится к базам'));
           const choices = element('div',undefined,'bindings');
           eligibleBases(source.type).forEach(base => {
-            const label = element('label',undefined,'check'); const check = document.createElement('input'); check.type = 'checkbox'; check.checked = source.base_ids.includes(base.id); check.dataset.sourceBase = base.id;
+            const label = element('label',undefined,'check'); const check = document.createElement('input'); check.type = source.type === 'client' ? 'radio' : 'checkbox'; check.name = 'source-base-' + source.id; check.checked = source.base_ids.includes(base.id); check.dataset.sourceBase = base.id;
             check.addEventListener('change', () => {
               markChanged();
-              source.base_ids = check.checked ? [...new Set([...source.base_ids,base.id])] : source.base_ids.filter(id => id !== base.id);
+              source.base_ids = source.type === 'client' ? [base.id] : check.checked ? [...new Set([...source.base_ids,base.id])] : source.base_ids.filter(id => id !== base.id);
               if(source.type==='sql')renderSources(source.id);
               if(source.type==='tj')renderFileTj();
             });
             label.append(check,element('span',baseName(base.id))); choices.append(label);
           });
           bindings.append(choices);
+          const inactiveBases = source.base_ids.filter(id => !activeBaseIds(source).includes(id)).map(baseName);
+          if (inactiveBases.length) bindings.append(element('p',
+            'Связи исключены из активного профиля из-за типа базы: ' + inactiveBases.join(', ') + '.', 'note'));
           const sourceState=investigation?.source_states?.[source.id];
           bindings.append(element('p',sourceState?.needs_clarification
             ? 'Для выбранного вывода принадлежность данных требует уточнения. Агент покажет в текущем чате, какую связь нужно проверить.'
             : 'Это привязка в настройках. Принадлежность записей к базе проверяется отдельно при анализе.','note'));
           fields.append(bindings);
-          const pathLabel = source.type === 'source' ? 'Каталог исходников или адрес Git' : source.type === 'sql' ? 'Сервер / экземпляр · БД указываются ниже' : source.type === 'rac' ? 'Адрес RAS · узел:порт' : source.type === 'os' ? 'Файл готовых метрик · если есть' : source.type === 'jr' ? 'Путь к нативному ЖР или его снимку' : 'Путь к ТЖ';
+          const pathLabel = source.type === 'source' ? 'Каталог исходников или адрес Git' : source.type === 'sql' ? 'Сервер / экземпляр · БД указываются ниже' : source.type === 'rac' ? 'Адрес RAS · узел:порт' : source.type === 'os' ? 'Файл готовых метрик · если есть' : source.type === 'jr' ? 'Путь к нативному ЖР или его снимку' : source.type === 'apdex' ? 'Путь к JSON с замерами' : 'Путь к ТЖ';
           const pathField = field(pathLabel,source.path,value => {
             source.path = value;
             if(source.type==='tj')renderFileTj();
@@ -795,7 +1287,8 @@
             if(source.type==='tj')renderFileTj();
           });
           hostField.querySelector('input').dataset.sourceHost = source.id;
-          if(!connectionId)fields.append(pathField,hostField);
+          if (source.type === 'apdex') fields.append(pathField);
+          else if(!connectionId && source.type !== 'client')fields.append(pathField,hostField);
           else if(source.type==='os')fields.append(pathField);
           else if(journal)fields.append(pathField);
           else if(source.type==='rac')fields.append(hostField);
@@ -811,8 +1304,27 @@
           } else if(source.type==='sql') {
             if(!connectionId)fields.append(choice('СУБД',[['postgresql','PostgreSQL'],['sqlserver','Microsoft SQL Server']],settings.engine,value=>{settings.engine=value;settings.port=value==='postgresql'?5432:1433;renderSources(source.id);}),numberField('Порт СУБД',settings.port,value=>{settings.port=value;},1,65535));
             settings.databases=settings.databases || {};
-            selectedBases().filter(base=>source.base_ids.includes(base.id)).forEach(base=>fields.append(field('Имя SQL-базы для «'+baseName(base.id)+'»',settings.databases[base.id] || settings.database || '',value=>{settings.databases[base.id]=value;})));
+            eligibleBases('sql').filter(base=>source.base_ids.includes(base.id)).forEach(base=>fields.append(field('Имя SQL-базы для «'+baseName(base.id)+'»',settings.databases[base.id] || settings.database || '',value=>{settings.databases[base.id]=value;})));
             if(!connectionId)fields.append(field('Пользователь СУБД · если задан отдельно',settings.user,value=>{settings.user=value;}),field('Ссылка на существующий способ доступа · без пароля',settings.credential_ref,value=>{settings.credential_ref=value;},'Например, настроенный pgpass / служба libpq'));
+          } else if (source.type === 'client') {
+            fields.append(numberField('Локальный порт подготовленного TestClient', settings.port, value => {
+              if (value) settings.port = value; else delete settings.port;
+            }, 1, 65535), field('Локальный Python с Testpilot', settings.python, value => { settings.python = value; }),
+              choice('Сборка тонкого клиента',[['','Уточнить при проверке'], ...(sourceHelp?.client_builds || []).map(build => [build, build])],
+                settings.platform_build || '', value => {
+                  if (value) settings.platform_build = value; else delete settings.platform_build;
+                }));
+          } else if (source.type === 'apdex') {
+            const target = field('Согласованное целевое время · секунды', settings.target_seconds, value => {
+              if (value.trim()) settings.target_seconds = Number(value); else delete settings.target_seconds;
+            });
+            const input = target.querySelector('input');
+            input.type = 'number'; input.min = '0'; input.step = 'any'; input.max = '31536000';
+            fields.append(field('Операция · если известна', settings.operation, value => {
+              if (value.trim()) settings.operation = value.trim(); else delete settings.operation;
+            }), field('Ревизия методики · если известна', settings.methodology_revision, value => {
+              if (value.trim()) settings.methodology_revision = value.trim(); else delete settings.methodology_revision;
+            }), target);
           } else if(source.type==='source') {
             fields.append(choice('Вид исходников',[['catalog','Локальный каталог'],['git','Git-репозиторий']],settings.kind,value=>{settings.kind=value;renderSources(source.id);}));
             if(exportHelp){const obtain=element('button','Помочь получить исходники');obtain.type='button';obtain.addEventListener('click',()=>{exportPanel.open=true;exportPanel.scrollIntoView({block:'nearest'});});fields.append(obtain);}
@@ -833,27 +1345,45 @@
             (help.links || []).forEach(link=>{const a=element('a',link.title);a.href=link.url;a.target='_blank';a.rel='noopener noreferrer';instructions.append(a);});
             preparation.append(instructions);fields.append(preparation);
           }
+          if (!sourceIsInactive(source)) fields.append(sourceCheckTools(source));
           const remove = element('button','Убрать источник','link'); remove.type = 'button';
           remove.addEventListener('click', () => { markChanged(); state.sources = state.sources.filter(item => item.id !== source.id); renderSources(); }); fields.append(remove); card.append(fields); box.append(card);
         });
         q('#empty-sources').hidden = !!activeSources().length;
       }
-      function payload() {
-        return {schema_version:1,name:state.name.trim() || 'Окружение',bases:selectedBases().map(base => ({id:base.id,name:base.name,mode:base.mode,connection:base.connection})),sources:activeSources().map(item => {const source={...item,settings:{...item.settings}};const id=sharedSource(source)?sourceConnectionId(source):null;if(id && connectionDraft(id))applyConnection(source,connectionDraft(id));const settings=source.settings;if(settings.databases)settings.databases=Object.fromEntries(Object.entries(settings.databases).filter(([id])=>source.base_ids.includes(id)));return {id:source.id,type:source.type,path:source.path.trim(),host:source.host.trim(),base_ids:[...source.base_ids],settings};})};
+      function payload(sourceId=null) {
+        const bases = selectedBases().map(({id, name, mode, connection}) => ({id, name, mode, connection}));
+        const sources = state.sources.filter(source => (sourceId === null || source.id === sourceId) && !sourceIsInactive(source)).map(item => {
+          const source = {...item, base_ids:activeBaseIds(item), settings:{...item.settings}};
+          const connection = sharedSource(source) ? connectionDraft(sourceConnectionId(source)) : null;
+          if (connection) applyConnection(source, connection);
+          const {id, type, path, host, base_ids, settings} = source;
+          if (settings.databases) settings.databases = Object.fromEntries(
+            Object.entries(settings.databases).map(([baseId, name]) => [baseId, name.trim()])
+              .filter(([baseId, name]) => base_ids.includes(baseId) && name));
+          return {id, type, path:path.trim(), host:host.trim(), base_ids, settings};
+        });
+        return {schema_version:1, name:state.name.trim() || 'Окружение', bases, sources};
       }
       function validateSources() {
-        const missing = activeSources().find(source => !source.base_ids.length);
+        const sources = payload().sources;
+        const missing = sources.find(source => !source.base_ids.length);
         if (missing) { renderSources(missing.id); throw new Error('Выберите базу для источника «' + typeNames[missing.type] + '».'); }
-        payload().sources.filter(source=>['tj','jr'].includes(source.type) && source.settings.transport==='sftp').forEach(source=>{if(!source.path.startsWith('/') || !source.host || !source.settings.known_hosts_file)throw new Error('Для SFTP укажите путь на Linux-узле, SSH-адрес и локальный файл known_hosts.');});
-        activeSources().filter(source=>source.type==='os').forEach(source=>{const s=source.settings;if(!Number.isFinite(s.duration_seconds)||!Number.isFinite(s.interval_seconds)||s.interval_seconds<1||s.interval_seconds>60||s.duration_seconds<s.interval_seconds||s.duration_seconds>1800)throw new Error('Для сборщика задайте длительность от одного шага до 1800 секунд и шаг от 1 до 60 секунд.');});
+        sources.filter(source=>['tj','jr'].includes(source.type) && source.settings.transport==='sftp').forEach(source=>{if(!source.path.startsWith('/') || !source.host || !source.settings.known_hosts_file)throw new Error('Для SFTP укажите путь на Linux-узле, SSH-адрес и локальный файл known_hosts.');});
+        sources.filter(source=>source.type==='os').forEach(source=>{const s=source.settings;if(!Number.isFinite(s.duration_seconds)||!Number.isFinite(s.interval_seconds)||s.interval_seconds<1||s.interval_seconds>60||s.duration_seconds<s.interval_seconds||s.duration_seconds>1800)throw new Error('Для сборщика задайте длительность от одного шага до 1800 секунд и шаг от 1 до 60 секунд.');});
       }
       function renderReview() {
         const data = payload(); const box = q('#saved-list'); box.replaceChildren();
         const add = (title,text) => { const row = element('div'); row.append(element('dt',title),element('dd',text)); box.append(row); };
-        add('Окружение',data.name); add('Базы',data.bases.map(base => base.name + ' · ' + modeNames[base.mode]).join('; '));
-        data.sources.forEach(source => add(typeNames[source.type],[source.base_ids.map(baseName).join(', '),...([source.path,source.host].filter(Boolean)),source.type==='os' && source.settings.transport==='local' ? 'На этом компьютере' : ''].filter(Boolean).join(' · ')));
+        add('Окружение',data.name); add('Базы',data.bases.map(base => displayBaseName(base) + ' · ' + modeNames[base.mode]).join('; '));
+        data.sources.forEach(source => add(typeNames[source.type],[source.base_ids.map(baseName).join(', '),source.type === 'client' ? '127.0.0.1:' + source.settings.port : '',...([source.path,source.host].filter(Boolean)),source.type==='os' && source.settings.transport==='local' ? 'На этом компьютере' : ''].filter(Boolean).join(' · ')));
         data.sources.filter(source=>source.type==='os').forEach(source=>add('План сборщика',source.settings.duration_seconds+' с · шаг '+source.settings.interval_seconds+' с · '+({local:'На этом компьютере',ssh:'SSH',winrm:'WinRM'}[source.settings.transport])+' · один запуск, ещё не начат'));
         if (!data.sources.length) add('Источники','Пока не указаны. Подготовку данных продолжит агент.');
+        for (const source of state.sources.filter(source => serverOnly(source.type))) {
+          const applicable = new Set(activeBaseIds(source));
+          const excluded = source.base_ids.filter(id => !applicable.has(id));
+          if (excluded.length) add('Исключённые связи', typeNames[source.type] + ' · ' + excluded.map(baseName).join(', '));
+        }
         if (saved) add('Ревизия профиля',String(saved.revision));
         const impact=q('#resource-impact');impact.replaceChildren();impact.hidden=!((preparedImpact?.changed_resources.length || 0)+(preparedImpact?.changed_associations?.length || 0));
         if(!impact.hidden){
@@ -863,9 +1393,12 @@
           impact.append(element('p','Меняются настройки будущих проверок. Прежние расследования сохраняют свою ревизию профиля. Соответствие экземпляра и права после смены подключения требуют проверки.','note'));
         }
         const pendingLink = saved && investigation && investigation.profile_revision !== saved.revision;
+        q('#save-status').classList.remove('error');
+        q('#save-status').setAttribute('role', 'status');
         q('#review-title').textContent = pendingLink ? 'Профиль сохранён. Требуется привязка' : saved ? 'Настройки сохранены' : 'Сохранить настройки';
         q('#review-sub').textContent = pendingLink ? 'Вернитесь в текущий чат, чтобы проверить привязку.' : saved ? 'Вернитесь в текущий чат. Агент может прочитать сохранённый профиль и продолжить.' : 'Проверьте состав профиля. Исходные данные останутся по указанным адресам.';
-        q('#save-status').textContent = saved ? 'Сохранена только конфигурация. Подключения, анализ и сбор не запускались; чтение профиля агентом ещё не подтверждено.' : 'Сохранение не подтверждает доступность источников и не запускает расследование.';
+        q('#save-status').hidden = Boolean(saved);
+        q('#save-status').textContent = 'Проверьте выбранные базы и адреса источников перед сохранением.';
         q('#save-profile').hidden = !!saved; q('#close-helper').hidden = !saved;
         q('#preflight-box').hidden=!!saved;
       }
@@ -874,25 +1407,96 @@
         if (next === 'review') { validateSources(); await prepareProfile(); renderReview(); }
         if (next === 'sources') {await prepareProfile({selectionOnly:true});renderSources();}
         step = next; renderStep();renderMatches(); message('');
+        const title = q('[data-view="' + next + '"] h1');
+        title.tabIndex = -1;
+        title.focus();
       }
       function renderStep() {
         root.querySelectorAll('[data-view]').forEach(node => { node.hidden = node.dataset.view !== step; });
         root.querySelectorAll('[data-step]').forEach(button => { if (button.dataset.step === step) button.setAttribute('aria-current','step'); else button.removeAttribute('aria-current'); });
       }
       q('#environment-name').addEventListener('input', event => { state.name = event.target.value; markChanged(); });
-      q('#manual-mode').addEventListener('change', () => { q('#manual-connection-label').textContent = q('#manual-mode').value === 'file' ? 'Каталог базы · File' : q('#manual-mode').value === 'server' ? 'Сервер 1С / имя базы' : 'Известный адрес · необязательно'; });
+      function renderManualMode() {
+        const mode = q('#manual-mode').value;
+        q('#manual-connection-label').textContent = mode === 'file' ? 'Каталог базы · File' : mode === 'server' ? 'Сервер 1С / имя базы' : 'Известный адрес · необязательно';
+      }
+      q('#manual-mode').addEventListener('change', renderManualMode);
+      for (const id of draftInputs) {
+        q('#' + id).addEventListener('input', markDraftDirty);
+        q('#' + id).addEventListener('change', markDraftDirty);
+      }
       q('#add-base').addEventListener('click', () => {
-        const name = q('#manual-name').value.trim(); if (!name) { message('Укажите название базы. Подойдёт «База для расследования».',true); q('#manual-name').focus(); return; }
-        markChanged(); const base = {id:nextId('manual'),name,mode:q('#manual-mode').value,connection:q('#manual-connection').value.trim()}; state.bases.push(base); selected.add(base.id); q('#manual-name').value = ''; q('#manual-connection').value = ''; renderBases();
+        const status = q('#manual-status');
+        const name = q('#manual-name').value.trim();
+        if (!name) {
+          noticeAt(status, 'Укажите название базы.', true);
+          q('#manual-name').focus();
+          return;
+        }
+        if (selected.size >= profileBaseLimit) {
+          noticeAt(status, 'В профиле уже 100 баз. Уберите одну, чтобы добавить другую.', true);
+          return;
+        }
+        markChanged();
+        const base = {id:nextId('manual'), name, mode:q('#manual-mode').value, connection:q('#manual-connection').value.trim()};
+        state.bases.push(base);
+        selected.add(base.id);
+        q('#manual-name').value = '';
+        q('#manual-connection').value = '';
+        renderBases();
+        noticeAt(status, 'Выбрана база ' + name + '.');
       });
+      for (const kind of ['starter','ras']) {
+        q('#' + kind + '-filter').addEventListener('input', () => renderDiscovery(kind, true));
+      }
+      q('#starter-path').addEventListener('input', () => {
+        showDiscovery('starter', null);
+        noticeAt(q('#starter-status'), '');
+      });
+      const starterStatus = q('#starter-status');
       q('#read-starter').addEventListener('click', () => perform(async () => {
-        const path = q('#starter-path').value.trim(); if (!path) throw new Error('Укажите путь к своему файлу .v8i или ibases.v8i.');
-        const found = await api('/api/starter',{path,include_registrations:true});const bases=found.bases; markChanged();
-        acceptDiscovery(found);renderBases();message('Из указанного файла прочитано баз: ' + bases.length + '. Подключений к 1С не было.');
-      }));
-      const rasRequest=()=>({endpoint:q('#ras-endpoint').value.trim(),executable:q('#rac-executable').value.trim() || 'rac',docker_container:q('#rac-container').value.trim()});
-      q('#read-clusters').addEventListener('click',()=>perform(async()=>{const response=await api('/api/ras',rasRequest());const select=q('#ras-cluster');select.replaceChildren();response.clusters.forEach(row=>{const option=element('option',(row.name || row.host || 'Кластер')+' · '+row.cluster);option.value=row.cluster;select.append(option);});q('#ras-cluster-choice').hidden=!response.clusters.length;message('Получено кластеров: '+response.clusters.length+'. Настройки не изменены.');}));
-      q('#read-ras-bases').addEventListener('click',()=>perform(async()=>{const response=await api('/api/ras',{...rasRequest(),cluster:q('#ras-cluster').value});markChanged();acceptDiscovery(response);await prepareProfile({selectionOnly:true});message('Из RAS прочитано серверных баз: '+response.bases.length+'. Рабочие узлы: '+(response.node_observations===null?'недоступны':response.node_observations.length)+'. Доступ к журналам и SQL требует отдельной проверки.');}));
+        const path = q('#starter-path').value.trim();
+        if (!path) throw new Error('Укажите путь к файлу .v8i.');
+        showDiscovery('starter', null);
+        noticeAt(starterStatus, 'Читаю список баз…');
+        showDiscovery('starter', await api('/api/starter', {path, include_registrations:true}));
+      }, starterStatus));
+      const rasRequest = () => ({endpoint:q('#ras-endpoint').value.trim(), executable:q('#rac-executable').value.trim() || 'rac', docker_container:q('#rac-container').value.trim()});
+      const clusterStatus = q('#cluster-status');
+      const rasStatus = q('#ras-status');
+      function clearRasResults() {
+        showDiscovery('ras', null);
+        noticeAt(rasStatus, '');
+      }
+      for (const field of ['#ras-endpoint','#rac-executable','#rac-container']) {
+        q(field).addEventListener('input', () => {
+          clearRasResults();
+          noticeAt(clusterStatus, '');
+          q('#ras-cluster-choice').hidden = true;
+        });
+      }
+      q('#ras-cluster').addEventListener('change', clearRasResults);
+      q('#read-clusters').addEventListener('click', () => perform(async () => {
+        clearRasResults();
+        q('#ras-cluster-choice').hidden = true;
+        noticeAt(clusterStatus, 'Получаю кластеры…');
+        const response = await api('/api/ras', rasRequest());
+        const select = q('#ras-cluster');
+        select.replaceChildren();
+        response.clusters.forEach(row => {
+          const option = element('option', (row.name || row.host || 'Кластер') + ' · ' + row.cluster);
+          option.value = row.cluster;
+          select.append(option);
+        });
+        q('#ras-cluster-choice').hidden = !response.clusters.length;
+        noticeAt(clusterStatus, response.clusters.length ? '' : 'RAS не вернул кластеры.');
+      }, clusterStatus));
+      q('#read-ras-bases').addEventListener('click', () => perform(async () => {
+        clearRasResults();
+        noticeAt(rasStatus, 'Получаю список баз кластера…');
+        const found = await api('/api/ras', {...rasRequest(), cluster:q('#ras-cluster').value});
+        showDiscovery('ras', found);
+      }, rasStatus));
       q('#match-bases').addEventListener('click',()=>perform(async()=>{if(!selected.size)throw new Error('Сначала выберите базы.');await prepareProfile({selectionOnly:true});message(matches.length?'Выберите действие для похожих записей.':'Совпадающих настроек выбранных баз не найдено.');}));
       q('#find-file-jr').addEventListener('click',()=>perform(async()=>{
         const bases=fileJournalBases().map(({id,mode,connection})=>({id,mode,connection}));
@@ -906,12 +1510,12 @@
       }));
       q('#check-profile').addEventListener('click',()=>perform(async()=>{
         validateSources();if(!preparedProfile)await prepareProfile();const result=await api('/api/check',preparedProfile);const box=q('#preflight-results');box.replaceChildren();
-        const labels={requires_explicit_path_check:'Путь указан; доступ и формат проверяются отдельным действием',local_collector_available:'План локального сборщика доступен; сбор не запущен',remote_prerequisites_not_checked:'Удалённые доступы ещё не проверены',client_configured_not_checked:'Параметры СУБД указаны; инструмент и доступ проверяются отдельно',configured_not_connected:'Адрес указан; подключения не было',requires_explicit_git_snapshot:'Для Git нужен отдельный снимок выбранной ревизии'};
+        const labels={requires_explicit_path_check:'Путь указан; доступ и формат проверяются отдельным действием',local_collector_available:'План локального сборщика доступен; сбор не запущен',remote_prerequisites_not_checked:'Удалённые доступы ещё не проверены',client_configured_not_checked:'Параметры СУБД указаны; инструмент и доступ проверяются отдельно',configured_not_connected:'Адрес указан; подключения не было',requires_explicit_git_snapshot:'Для Git нужен отдельный снимок выбранной ревизии',requires_explicit_client_endpoint_check:'Подготовленный локальный порт указан. Откройте карточку для проверки.',requires_explicit_apdex_check:'Путь к замерам указан. Откройте карточку для проверки.'};
         if(!result.sources.length)box.append(element('p','Источники пока не указаны. Продолжите подготовку с агентом.','note'));
         const entries=new Map();
         result.sources.forEach(item=>{
           const source=state.sources.find(row=>row.id===item.source_id);
-          const label=[typeNames[item.type],...(source?.base_ids || []).map(baseName)].join(' · ');
+          const label=[typeNames[item.type],...(source ? activeBaseIds(source).map(baseName) : [])].join(' · ');
           const details=element('p',labels[item.status] || item.status,'note');
           const card=element('div',undefined,'box');card.append(element('strong',label),details);box.append(card);
           entries.set(item.source_id,details);
@@ -936,9 +1540,50 @@
       root.querySelectorAll('[data-step]').forEach(button => button.addEventListener('click', () => perform(()=>navigate(button.dataset.step))));
       root.querySelectorAll('[data-back]').forEach(button => button.addEventListener('click', () => perform(()=>navigate(button.dataset.back))));
       q('#to-sources').addEventListener('click', () => perform(()=>navigate('sources')));
+      q('#sources-without-base').addEventListener('click', () => perform(async () => {
+        if (selected.size) return navigate('sources');
+        if (!sourceHelp?.unknown_infobase) throw new Error('Повторите init, чтобы загрузить настройки мастера.');
+        const base = {...sourceHelp.unknown_infobase, id:nextId('unidentified')};
+        markChanged();
+        state.bases.push(base);
+        selected.add(base.id);
+        renderBases();
+        await navigate('sources');
+      }));
       q('#to-review').addEventListener('click', () => perform(()=>navigate('review')));
+      const draftStatus = q('#draft-status');
+      q('#save-draft').addEventListener('click', () => perform(async () => {
+        noticeAt(draftStatus, 'Сохраняю черновик…');
+        draftInfo = await api('/api/profile-draft', {
+          action:'save', expected_investigation_revision:investigation?.revision ?? null, form:draftForm()
+        });
+        draftDirty = false;
+        noticeAt(draftStatus, 'Черновик сохранён. Чтобы вернуться к нему, снова вызовите настройку в текущем чате.');
+      }, draftStatus));
+      q('#resume-draft').addEventListener('click', () => perform(async () => {
+        if (draftDirty || draftInfo?.status !== 'available') return;
+        noticeAt(draftStatus, 'Читаю сохранённый черновик…');
+        const draft = await api('/api/profile-draft', {
+          action:'resume', expected_investigation_revision:investigation?.revision ?? null, draft_id:draftInfo.draft_id
+        });
+        restoreDraft(draft.form);
+        noticeAt(draftStatus, 'Черновик открыт.');
+        const title = q('[data-view="' + step + '"] h1');
+        title.tabIndex = -1;
+        title.focus();
+      }, draftStatus));
       q('#save-profile').addEventListener('click', () => perform(async () => {
-        validateSources();if(!preparedProfile){await prepareProfile();renderReview();message('Проверьте список изменений и сохраните настройки.');return;}saved = await api('/api/profile',preparedProfile);editorProfile=saved;
+        validateSources();
+        if (!preparedProfile) {
+          await prepareProfile();
+          renderReview();
+          return;
+        }
+        noticeAt(q('#save-status'), 'Сохраняю профиль…');
+        saved = await api('/api/profile', preparedProfile);
+        editorProfile = saved;
+        draftInfo = null;
+        draftDirty = false;
         if(investigation){
           try {
             investigation = await api('/api/context', {expected_revision:investigation.revision,profile_revision:saved.revision});
@@ -947,16 +1592,30 @@
             throw new Error('Профиль '+saved.revision+' сохранён. Для привязки вернитесь в чат. '+error.message);
           }
         }
-        renderReview();message(investigation ? 'Настройки привязаны к расследованию. Вернитесь в текущий чат.' : 'Профиль сохранён. Можно продолжить в текущем чате.');
-      }));
+        renderReview();
+      }, q('#save-status')));
       q('#close-helper').addEventListener('click', () => { window.close(); message('Если вкладка не закрылась, закройте её вручную и вернитесь в текущий чат.'); });
-      q('#run-demo').addEventListener('click',()=>perform(async()=>{
-        if(!readinessState?.capabilities.run_synthetic_demo)throw new Error('Сначала проверьте готовность комплекта.');
-        await api('/api/demo',{});renderReadiness(await api('/api/readiness'));
-        message('Синтетический пример сохранён. Вернитесь в текущий чат; агент прочитает результат проверки.');
-      }));
+      q('#readiness-panel').addEventListener('toggle', async () => {
+        if (!q('#readiness-panel').open || readinessState || readinessLoading) return;
+        const box = q('#readiness-results');
+        readinessLoading = true;
+        noticeAt(box, 'Проверяю установку…');
+        try {
+          renderReadiness(await api('/api/readiness'));
+        } catch (error) {
+          noticeAt(box, error.message, true);
+        } finally {
+          readinessLoading = false;
+        }
+      });
+      q('#run-demo').addEventListener('click', () => perform(async () => {
+        if (!readinessState?.capabilities.run_synthetic_demo) throw new Error('Сначала проверьте готовность комплекта.');
+        noticeAt(q('#demo-result'), 'Проверяю пример…');
+        await api('/api/demo', {});
+        renderReadiness(await api('/api/readiness'));
+      }, q('#demo-result')));
       q('#storage-panel').addEventListener('toggle', () => {
-        if (q('#storage-panel').open && !storageOpened) storageAction(openStorage);
+        if (q('#storage-panel').open) storageAction(openStorage);
       });
       q('#storage-refresh').addEventListener('click', () => storageAction(openStorage));
       q('#use-retention-policy').addEventListener('change', clearCleanupPreview);
@@ -966,14 +1625,119 @@
         loadMaterials(materialCategory, materials.previous_offset, materials.head_revision)));
       q('#material-next').addEventListener('click', () => storageAction(() =>
         loadMaterials(materialCategory, materials.next_offset, materials.head_revision)));
+      let observationEditable = false;
+      function syncObservationForm() {
+        q('#observation-fields').disabled = !observationEditable || busy;
+        q('#save-observation').hidden = !observationEditable;
+        q('#save-observation').disabled = busy;
+      }
+      function renderObservationSettings(data) {
+        observationEditable = data.can_save;
+        const plan = data.plan, options = plan?.measurement || {}, budget = plan?.collection_budget || {};
+        const values = {
+          operation:plan?.operations?.[0] || data.operation,
+          'start-condition':options.start_condition, 'end-condition':options.end_condition,
+          start:plan?.start, end:plan?.end, owner:plan?.responsible, verification:plan?.verification,
+          target:options.target_seconds, score:options.target_score, method:options.methodology_revision, 'target-reason':options.target_reason,
+          runs:budget.max_runs ?? 1, seconds:budget.max_seconds ?? Math.min(300, plan?.duration_seconds ?? 300),
+          gap:budget.min_gap_seconds ?? 0, kib:plan?.max_bytes ? plan.max_bytes / 1024 : 8192
+        };
+        for (const [key, value] of Object.entries(values)) q('#obs-' + key).value = value ?? '';
+        const sources = q('#obs-sources');
+        sources.replaceChildren();
+        for (const source of data.sources) {
+          const label = element('label',undefined,'check');
+          const checkbox = document.createElement('input');
+          checkbox.type = 'checkbox';
+          checkbox.value = source.id;
+          checkbox.checked = plan?.sources.includes(source.id) || false;
+          const run = source.collector;
+          const suffix = run ? ' · ' + run.role + ' · ' + run.duration_seconds + ' с, шаг ' + run.interval_seconds +
+            ' с · ' + ({local:'локально', winrm:'WinRM', ssh:'SSH'}[run.transport] || run.transport) : '';
+          label.append(checkbox, element('span',typeNames[source.type] + ' · ' + source.base_names.join(', ') + suffix));
+          sources.append(label);
+        }
+        noticeAt(q('#observation-notice'), !data.sources.length
+          ? 'Сначала сохраните источники для этого расследования. Откройте настройку источников из текущего чата.'
+          : data.can_save ? '' : 'Действующий план открыт для просмотра. Состояние запуска сверяйте в текущем чате.');
+        syncObservationForm();
+      }
+      function observationForm() {
+        const value = field => q('#obs-' + field).value.trim();
+        const measurement = {start_condition:value('start-condition'), end_condition:value('end-condition')};
+        if (value('target') || value('target-reason')) {
+          measurement.target_seconds = Number(value('target'));
+          measurement.target_reason = value('target-reason');
+        }
+        if (value('score')) measurement.target_score = Number(value('score'));
+        if (value('method')) measurement.methodology_revision = value('method');
+        return {
+          operation:value('operation'), window_start:value('start'), window_end:value('end'),
+          sources:[...q('#obs-sources').querySelectorAll('input:checked')].map(input => input.value),
+          responsible:value('owner'), verification:value('verification'), max_bytes:Number(value('kib')) * 1024,
+          collection_budget:{max_runs:Number(value('runs')), max_seconds:Number(value('seconds')), min_gap_seconds:Number(value('gap'))},
+          measurement
+        };
+      }
+      const observationStatus = q('#obs-save-status');
+      q('#observation-form').addEventListener('submit', event => {
+        event.preventDefault();
+        if (!observationEditable) return;
+        const form = observationForm();
+        perform(async () => {
+          noticeAt(observationStatus, 'Сохраняю план…');
+          const data = await api('/api/observation-settings', {
+            expected_investigation_revision:investigation.revision, form
+          });
+          investigation.revision = data.investigation_revision;
+          renderObservationSettings(data);
+          noticeAt(observationStatus, 'План сохранён в ревизии ' + data.investigation_revision + '. Вернитесь в текущий чат.');
+        }, observationStatus);
+      });
+      q('#close-observation').addEventListener('click', () => {
+        window.close();
+        noticeAt(observationStatus, 'Вернитесь в текущий чат. Вкладку можно закрыть.');
+      });
       renderBases(); renderStep();
       perform(async () => {
-        renderReadiness(await api('/api/readiness'));
-        [investigation,sourceHelp]=await Promise.all([api('/api/context'),api('/api/source-help')]);
+        const [context, profile] = await Promise.all([api('/api/context'), api('/api/profile')]);
+        investigation = context;
         showChatTask();
-        const starterLocation=await api('/api/starter-location');if(starterLocation.path && !q('#starter-path').value)q('#starter-path').value=starterLocation.path;
-        const profile = await api('/api/profile');
-        if (profile) {const opened=await api('/api/profile-editor',{profile});editorProfile=opened.profile;state=opened.view;selected = new Set(state.bases.map(base => base.id)); q('#environment-name').value = state.name; renderBases(); message('Открыт сохранённый профиль. Доступность источников не проверялась.'); }
+        if (context?.section === 'observation') {
+          step = 'observation';
+          q('.steps').hidden = true;
+          q('#setup-utilities').hidden = true;
+          renderStep();
+          renderObservationSettings(await api('/api/observation-settings'));
+          return;
+        }
+        const [help, starterLocation] = await Promise.all([api('/api/source-help'), api('/api/starter-location')]);
+        sourceHelp = help;
+        if (starterLocation.path && !q('#starter-path').value) q('#starter-path').value = starterLocation.path;
+        if (profile) {
+          const opened = await api('/api/profile-editor', {profile});
+          editorProfile = opened.profile;
+          state = opened.view;
+          selected = new Set(state.bases.map(base => base.id));
+          q('#environment-name').value = state.name;
+          const rasConnections = editorProfile.connections.filter(item => item.kind === 'rac');
+          if (rasConnections.length === 1) {
+            const connection = rasConnections[0];
+            q('#ras-endpoint').value = connection.address;
+            q('#rac-executable').value = connection.settings.executable || 'rac';
+            q('#rac-container').value = connection.settings.docker_container || '';
+          }
+        } else {
+          q('#starter-panel').open = true;
+        }
+        renderBases();
+        editingReady = true;
+        try {
+          draftInfo = await api('/api/profile-draft');
+          if (draftInfo.status === 'stale') noticeAt(draftStatus, 'Сохранённый черновик относится к предыдущей ревизии. Можно продолжить с актуальными настройками.');
+        } catch (error) {
+          noticeAt(draftStatus, error.message, true);
+        }
       });
     })();
   </script>

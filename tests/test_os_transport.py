@@ -1,8 +1,10 @@
 import importlib
 import importlib.util
+import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 class OsTransportTests(unittest.TestCase):
@@ -30,6 +32,21 @@ class OsTransportTests(unittest.TestCase):
         self.assertIn('UserKnownHostsFile="D:/lab/known_hosts"',command)
         self.assertIn('StrictHostKeyChecking=yes',command)
         with self.assertRaises(ValueError):self.api.validate_request(dict(transport='ssh',host='node',identity_file='key\nProxyCommand=bad'))
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows PowerShell transport')
+    def test_winrm_authentication_refusal_is_reported_without_driver_text(self):
+        request = dict(transport='winrm', host='node.example')
+        cases = (
+            ('AccessDenied', r'current Windows account \(AccessDenied\)'),
+            ('ExplicitCredentialsRequired', r'requires explicit credentials \(ExplicitCredentialsRequired\)'),
+        )
+        for error_id, message in cases:
+            error = f'private error detail\n+ FullyQualifiedErrorId : {error_id},PSSessionStateBroken'.encode()
+            with self.subTest(error_id=error_id), tempfile.TemporaryDirectory() as temp:
+                with patch.object(self.api, 'run_bounded', return_value=(1, b'', error)):
+                    with self.assertRaisesRegex(ValueError, message) as refused:
+                        self.api.collect_os(Path(temp), request)
+                self.assertNotIn('private error detail', str(refused.exception))
 
     def test_current_windows_import_is_private_and_integrity_checked(self):
         import json

@@ -15,6 +15,7 @@ CATEGORIES = {
     'comparison': 'Measured comparison statistics, pairing and outcome states.',
     'apdex': 'APDEX sample statistics and target values, and recognized configuration metadata markers. No source text or paths.',
     'os': 'Typed OS counter statistics, recorded time coverage and evidence coordinates for saved measurements.',
+    'client': 'Client action and form readiness timings, recognized counters and scoped form aliases.'
 }
 DEFAULT_BYTES = 16384
 MIN_BYTES = 4096
@@ -116,16 +117,18 @@ def _plan(doc, current, selected):
     return dict(plan=value, plan_sha256=fs.digest(value))
 
 
-def show(state, investigation_id, revision):
-    doc = selected_investigation(state, investigation_id, revision)
-    scope_sha256, scope_kind = scope(doc)
-    current = stored_policy(policy_folder(state, scope_sha256), scope_sha256)
+def describe_scope(state, scope_sha256, scope_kind):
+    current = None if scope_sha256 is None else stored_policy(policy_folder(state, scope_sha256), scope_sha256)
     status = 'approval_required' if current is None else (
         'configured' if current['rule_version'] == RULE_VERSION else 'review_required')
-    return dict(status=status,
-                scope=scope_kind, scope_sha256=scope_sha256, policy=public_policy(current),
-                categories=dict(CATEGORIES), rule_version=RULE_VERSION,
-                attachments=[dict(id=item['id'], kind=item['kind']) for item in doc['attachments']])
+    return dict(status=status, scope=scope_kind, scope_sha256=scope_sha256, policy=public_policy(current),
+                categories=dict(CATEGORIES), rule_version=RULE_VERSION)
+
+
+def show(state, investigation_id, revision):
+    doc = selected_investigation(state, investigation_id, revision)
+    view = describe_scope(state, *scope(doc))
+    return dict(view, attachments=[dict(id=item['id'], kind=item['kind']) for item in doc['attachments']])
 
 
 def plan(state, investigation_id, revision, categories, max_bytes):

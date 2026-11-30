@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 from .code_values import CodeError,bounded
+from .rac import INFOBASE_LIST_OPERATIONS
 
 
 def schemas(cap,api_operations):
@@ -162,8 +163,14 @@ class Scope:
             for index,profile in enumerate(self.value[kind]):
                 if profile['settings']!=connection or arguments['query'] not in profile['queries']:continue
                 if kind=='sqlserver' and arguments['query']=='query_store' and arguments['window'] not in profile['windows']:continue
-                if kind=='rac' and arguments.get('cluster') and not profile['any_cluster'] and arguments['cluster'] not in profile['clusters']:continue
-                if kind=='rac' and arguments['query']=='infobase_info' and arguments['infobase'] not in profile.get('infobases',[]):continue
+                if kind == 'rac':
+                    if arguments.get('cluster') and not profile['any_cluster'] and arguments['cluster'] not in profile['clusters']:
+                        continue
+                    infobase = arguments.get('infobase')
+                    scoped_list = arguments['query'] in INFOBASE_LIST_OPERATIONS and 'infobases' in profile
+                    if arguments['query'] == 'infobase_info' or infobase is not None or scoped_list:
+                        if infobase not in profile.get('infobases', ()):
+                            continue
                 if self.observation_runs[kind][index]<profile['max_calls']:selected=index;break
             if selected is None:raise CodeError('scope_denied','Connection, query or observation count exceeds the approved source plan.')
             self.observation_runs[kind][selected]+=1

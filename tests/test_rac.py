@@ -3,6 +3,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 class RacTests(unittest.TestCase):
@@ -26,6 +27,81 @@ class RacTests(unittest.TestCase):
         client=self.api.RacClient('localhost:1545',docker_container='test-rac')
         self.assertEqual(client.scope['docker_container'],'test-rac')
         self.assertEqual(client.scope['transport'],'docker_exec')
+
+    def test_observation_records_version_from_the_same_executable_without_an_endpoint(self):
+        client = self.api.RacClient('ras.invalid:1545', docker_container='lab')
+        text = b'cluster : 01234567-1234-1234-1234-0123456789ab\n'
+        with patch.object(self.api, 'run_bounded', side_effect=[(0, b'\xef\xbb\xbf8.3.27.1989\n', b''), (0, text, b'')]) as run:
+            with tempfile.TemporaryDirectory() as temp:
+                report = self.api.collect_rac(Path(temp), client, 'clusters')
+        probe, observation = run.call_args_list
+        self.assertEqual(probe.args[0], client.prefix + ['--version'])
+        self.assertEqual(probe.kwargs['max_bytes'], 1024)
+        self.assertEqual(observation.args[0], client.command('clusters'))
+        self.assertLessEqual(probe.kwargs['timeout'], 3)
+        self.assertLessEqual(observation.kwargs['timeout'], 23)
+        scope = report['result']['connection_scope']
+        self.assertEqual(scope['client_version'], '8.3.27.1989')
+        self.assertEqual(scope['client_version_status'], 'observed')
+        self.assertEqual(scope['client_version_source'], 'rac --version')
+
+    def test_unrecognized_version_leaves_readable_observation_available(self):
+        client = self.api.RacClient('ras.invalid:1545')
+        with patch.object(self.api, 'run_bounded', side_effect=[(0, b'not a version', b''), (0, b'', b'')]):
+            with tempfile.TemporaryDirectory() as temp:
+                report = self.api.collect_rac(Path(temp), client, 'clusters')
+        self.assertEqual(report['result']['status'], 'observed')
+        self.assertEqual(report['result']['rows'], [])
+        self.assertIsNone(report['result']['connection_scope']['client_version'])
+        self.assertEqual(report['result']['connection_scope']['client_version_status'], 'unavailable')
+
+    def test_cancelling_version_probe_never_starts_a_ras_read_or_keeps_its_raw_banner(self):
+        from src.techexpert.processes import CommandStopped
+
+        client = self.api.RacClient('ras.invalid:1545')
+        cancelled = CommandStopped('cancelled', stdout=b'version process private output', process_started=True)
+        with patch.object(self.api, 'run_bounded', side_effect=cancelled) as run:
+            with tempfile.TemporaryDirectory() as temp:
+                report = self.api.collect_rac(Path(temp), client, 'clusters')
+                evidence = Path(temp) / 'artifacts' / report['artifact_id'] / 'sources' / 's1.bin'
+                self.assertEqual(evidence.read_bytes(), b'')
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(report['result']['status'], 'cancelled')
+        self.assertEqual(report['result']['reason'], 'command_cancelled')
+
+    def test_windows_local_rac_accepts_utf8_and_oem_output(self):
+        text = 'name : Локальный кластер\n'
+        client = self.api.RacClient('localhost:1545')
+        container = self.api.RacClient('localhost:1545', docker_container='test-rac')
+        with (
+            patch.object(self.api, '_WINDOWS_OEM_ENCODING', 'cp866'),
+            patch.object(self.api, 'run_bounded', return_value=(0, text.encode('cp866'), b'')) as run,
+        ):
+            self.assertEqual(client.execute('clusters'), text)
+            with self.assertRaisesRegex(ValueError, 'RAC output is not UTF-8'):
+                container.execute('clusters')
+
+            run.return_value = (0, text.encode('utf-8-sig'), b'')
+            self.assertEqual(client.execute('clusters'), text)
+
+    def test_infobase_permission_denial_has_a_safe_actionable_message(self):
+        client = self.api.RacClient('localhost:1545')
+        error = 'Недостаточно прав пользователя на информационную базу private-name'
+        with (
+            patch.object(self.api, '_WINDOWS_OEM_ENCODING', 'cp866'),
+            patch.object(self.api, 'run_bounded', return_value=(1, b'', error.encode('cp866'))),
+        ):
+            with self.assertRaisesRegex(ValueError, 'нужна учётная запись администратора ИБ') as raised:
+                client.execute('infobase_info', cluster='11111111-1111-1111-1111-111111111111',
+                               infobase='22222222-2222-2222-2222-222222222222')
+            self.assertNotIn('private-name', str(raised.exception))
+            with tempfile.TemporaryDirectory() as temp:
+                report = self.api.collect_rac(Path(temp), client, 'infobase_info',
+                    cluster='11111111-1111-1111-1111-111111111111', infobase='22222222-2222-2222-2222-222222222222')
+            self.assertEqual(report['result']['status'], 'unavailable')
+            self.assertEqual(report['result']['reason'], 'infobase_admin_required')
+            self.assertIsNone(report['result']['rows'])
+            self.assertNotIn('private-name', str(report))
 
     def test_catalogue_cannot_execute_mutations_or_inject_options(self):
         client=self.api.RacClient('localhost:2545',docker_container='lab')

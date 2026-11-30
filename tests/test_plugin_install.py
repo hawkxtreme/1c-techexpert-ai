@@ -91,19 +91,23 @@ class PluginInstallTests(unittest.TestCase):
         self.assertFalse(state.exists());self.assertFalse((self.bundle/'cases').exists())
         self.assertEqual(list(self.bundle.rglob('*.pyc')), [])
 
-    def test_packaged_managed_run_and_replay_leave_the_bundle_free_of_bytecode(self):
+    def test_packaged_managed_run_uses_the_installation_with_safe_python_paths(self):
         state = self.home/'private data'
         request = self.home/'search.json'
         request.write_text(json.dumps(dict(schema_version=1, operation_key='package-check',
             executor_id='test', operation='knowledge.search', arguments=dict(query='очередь'))), encoding='utf-8')
         env = {key:value for key,value in os.environ.items()
                if key.upper() not in ('PYTHONDONTWRITEBYTECODE','PYTHONPYCACHEPREFIX')}
+        other = self.home/'different checkout'/'src'/'techexpert'
+        other.mkdir(parents=True)
+        (other/'__init__.py').write_text("raise RuntimeError('A different package was imported')\n", encoding='utf-8')
+        env.update(PYTHONSAFEPATH='1', PYTHONPATH=str(other.parents[1]))
         command = [sys.executable,'-X','utf8',str(self.bundle/'techexpert.py'),'--state-dir',str(state)]
 
         def run(action, argument):
             result = subprocess.run(command+[action,str(argument)],cwd=self.home,env=env,
                                     capture_output=True,timeout=30)
-            self.assertEqual(result.returncode,0,result.stdout.decode('utf-8','replace'))
+            self.assertEqual(result.returncode,0,(result.stdout+result.stderr).decode('utf-8','replace'))
             value = json.loads(result.stdout)
             self.assertEqual(value['status'],'succeeded')
             return value

@@ -128,7 +128,9 @@ class KnowledgeLifecycleTests(unittest.TestCase):
         self.assertFalse(a['review_required']);self.assertTrue(a['link_warnings'])
 
     def test_source_check_date_alone_does_not_change_technical_basis(self):
-        pinned=self.pin('A');self.doc['sources'][0]['checked_at']='2026-11-17';self.save()
+        pinned = self.pin('A')
+        self.doc['sources'][0].update(checked_at='2026-11-17', rights_checked_at='2026-11-17')
+        self.save()
         result=self.api.review_use(self.state,pinned['artifact_id'],root=self.library)
         self.assertFalse(result['cards'][0]['review_required'])
 

@@ -80,7 +80,7 @@ def _connection(value):
 
 def validate(value):
     """Validate schema2 without accessing any configured file, host or executable."""
-    from .profiles import _validate_legacy_profile,validate_source_settings
+    from .profiles import SOURCE_TYPES, SUPPLEMENTAL_SOURCE_TYPES, _validate_legacy_profile, validate_source_settings
     from .source_passports import interval
     _object(value,('schema_version','name','revision','capability_status','bases','sources','registration_decisions',*RESOURCE_KINDS),('schema_version','name','bases','sources'))
     if type(value['schema_version']) is not int or value['schema_version']!=2:raise InputError('profile schema_version=2 required')
@@ -138,7 +138,7 @@ def validate(value):
     for row in _rows(value['sources'],100):
         _object(row,('id','type','path','base_ids','node_id','cluster_id','connection_id','dbms_instance_id','database_ids','settings','status'),('id','type','base_ids'))
         kind=row['type']
-        if kind not in ('tj','jr','source','sql','os','rac'):raise InputError('unknown source type')
+        if kind not in SOURCE_TYPES:raise InputError('unknown source type')
         bid=_refs(row['base_ids'],base_map)
         if not bid:raise InputError('source requires an infobase association')
         cid=_ref(row.get('connection_id'),connection_map);instance_id=_ref(row.get('dbms_instance_id'),instance_map);dids=_refs(row.get('database_ids',[]),database_map)
@@ -149,13 +149,17 @@ def validate(value):
         elif instance_id is not None or dids:raise InputError('SQL references belong only to SQL sources')
         if kind in ('os','rac') and (cid is None or connection_map[cid]['kind']!=kind and not (kind=='os' and connection_map[cid]['kind']=='ssh')):raise InputError('source requires a matching shared connection')
         if kind in ('tj','jr','source') and cid is not None and connection_map[cid]['kind'] not in ('files','git') and not (kind in ('tj','jr') and profile_ssh.is_ssh(connection_map[cid])):raise InputError('file source requires file/Git or supported journal SSH access')
+        if kind in SUPPLEMENTAL_SOURCE_TYPES and cid is not None:
+            raise InputError('This source is selected separately from shared connections.')
+        if kind == 'client' and (row.get('path') or row.get('node_id') or row.get('cluster_id')):
+            raise InputError('TestClient uses only the prepared local loopback port.')
         settings=deepcopy(row.get('settings',{}))
         if type(settings) is not dict or (kind in ('sql','rac') and settings) or (kind=='os' and set(settings)-OWN_OS):raise InputError('common source settings belong to its connection')
         if kind in ('tj','jr') and set(settings)&profile_ssh.JOURNAL_KEYS:raise InputError('common journal access belongs to its connection')
         if kind not in ('sql','rac','os'):settings=validate_source_settings(kind,settings,bid)
         cluster_id=_ref(row.get('cluster_id'),cluster_map)
         if kind=='rac' and cluster_id is not None and cluster_map[cluster_id]['ras_connection_id'] not in (None,cid):raise InputError('source RAS connection disagrees with its cluster')
-        sources.append(dict(id=_text(row['id'],80),type=kind,path=_text(row.get('path',''),empty=kind in ('os','rac','sql')),base_ids=bid,node_id=_ref(row.get('node_id'),node_map),cluster_id=cluster_id,
+        sources.append(dict(id=_text(row['id'],80),type=kind,path=_text(row.get('path',''),empty=kind in ('os','rac','sql','client')),base_ids=bid,node_id=_ref(row.get('node_id'),node_map),cluster_id=cluster_id,
             connection_id=cid,dbms_instance_id=instance_id,database_ids=dids,settings=settings,status='not_checked'))
     result=dict(schema_version=2,name=_text(value['name'],120),nodes=nodes,connections=connections,clusters=clusters,dbms_instances=instances,bases=bases,database_bindings=databases,sources=sources,capability_status='configured_not_connected')
     if 'registration_decisions' in value:
@@ -291,10 +295,46 @@ def prepare_editor_profile(saved, edit):
                'discovery_resources', 'base_merge', 'registration_decisions')
     _object(edit, ('view', 'draft_profile', *options), ('view',))
     before = edit.get('draft_profile')
-    result = compose_profile(saved if before is None else before, edit['view'],
+    before = saved if before is None else before
+    view = _applicable_editor_view(before, edit['view'])
+    result = compose_profile(before, view,
                              **{key: edit[key] for key in options if key in edit})
     profile = retain_editor_resources(result['profile'], saved)
     return dict(result, profile=profile, editor=editor_context(profile), impact=resource_impact(saved, profile))
+
+
+def _applicable_editor_view(before, view):
+    """Release formerly valid server links when an existing infobase changes mode."""
+    if before is None or not isinstance(view, dict) or not isinstance(view.get('bases'), list) or not isinstance(view.get('sources'), list):
+        return view
+    previous = effective_profile(before)
+    servers = {row['id'] for row in previous['bases'] if row['mode'] == 'server'}
+    changed = {row['id'] for row in view['bases'] if isinstance(row, dict)
+               and isinstance(row.get('id'), str) and row.get('mode') in ('file', 'unknown')} & servers
+    if not changed:
+        return view
+    known = {(row['id'], row['type']): set(row['base_ids']) for row in previous['sources']}
+    sources = []
+    for row in view['sources']:
+        if (not isinstance(row, dict) or row.get('type') not in ('sql', 'rac')
+                or not isinstance(row.get('id'), str) or not isinstance(row.get('base_ids'), list)
+                or any(not isinstance(bid, str) for bid in row['base_ids'])):
+            sources.append(row)
+            continue
+        excluded = changed & known.get((row['id'], row['type']), set())
+        if not excluded.intersection(row['base_ids']):
+            sources.append(row)
+            continue
+        base_ids = [bid for bid in row['base_ids'] if bid not in excluded]
+        if base_ids:
+            source = deepcopy(row)
+            source['base_ids'] = base_ids
+            settings = source.get('settings')
+            if isinstance(settings, dict) and isinstance(settings.get('databases'), dict):
+                for bid in excluded:
+                    settings['databases'].pop(bid, None)
+            sources.append(source)
+    return dict(view, sources=sources)
 
 
 def compose_profile(before,view,*,connection_bindings=None,connection_edits=None,base_registrations=None,discovery_resources=None,base_merge=None,registration_decisions=None):

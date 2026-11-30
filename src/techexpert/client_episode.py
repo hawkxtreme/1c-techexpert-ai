@@ -11,7 +11,12 @@ from .inputs import InputError,json_value,read_snapshot
 MAX_TRACE_BYTES=512*1024
 MAX_INTERVAL=timedelta(days=1)
 MAX_NS=86400*10**9
+MAX_FORMS=16
 TESTPILOT_VERSION='1.9.2'
+PROFILES={1:'client-episode-v1',2:'client-episode-v2'}
+FORM_READER_CAPABILITY=12
+FORM_INVENTORY_STATES=('observed','partial','unavailable')
+FORM_PREDICATES=('readable','expected_state')
 _STAMP=re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])')
 
 
@@ -100,12 +105,86 @@ def _action(value,origin,start,finish,before,after):
     return dict(label=label,started_at=action_start.isoformat(),status=status,returned_ns=returned,ready_criterion=criterion,ready=ready)
 
 
+def empty_form_observation(at):
+    return dict(baseline=dict(at=at,status='unavailable',items=[],settings_sha256=None),
+                selection=[],ready=[])
+
+
+def _form_slot(value):
+    if type(value) is not str or not re.fullmatch(r'f[1-9][0-9]?',value):
+        raise InputError('invalid client form observation slot')
+    return value
+
+
+def _form_observation(value,start,finish,session,action):
+    _exact(value,'baseline selection ready')
+    baseline=value['baseline']
+    _exact(baseline,'at status items settings_sha256')
+    at=_instant(baseline['at'])
+    action_started=_instant(action['started_at']) if action else finish
+    if not start<=at<=action_started:
+        raise InputError('client form inventory must precede the action')
+    state=baseline['status']
+    settings=baseline['settings_sha256']
+    if state not in FORM_INVENTORY_STATES or (settings is not None and
+            (type(settings) is not str or not re.fullmatch(r'[a-f0-9]{64}',settings))):
+        raise InputError('invalid client form inventory state or settings digest')
+    items=baseline['items']
+    if type(items) is not list or len(items)>MAX_FORMS:
+        raise InputError('client form inventory exceeds its slot limit')
+    if state=='unavailable':
+        if items or settings is not None:
+            raise InputError('unavailable client inventory cannot certify form slots or settings')
+    elif not session or not session['id'] or not session['platform_build']:
+        raise InputError('form inventory requires a recorded Testpilot session')
+    inventory={}
+    for item in items:
+        _exact(item,'slot form_name')
+        slot=_form_slot(item['slot'])
+        if slot in inventory:
+            raise InputError('duplicate client form observation slot')
+        inventory[slot]=_text(item['form_name'],300)
+    selected=value['selection']
+    if type(selected) is not list or len(selected)>len(inventory):
+        raise InputError('client readiness requires selected inventory slots')
+    selected_slots={_form_slot(slot) for slot in selected}
+    if len(selected_slots)!=len(selected) or not selected_slots<=inventory.keys():
+        raise InputError('client readiness selection must match distinct initial forms')
+    ready=value['ready']
+    if type(ready) is not list or len(ready)>len(selected):
+        raise InputError('too many client readiness observations')
+    if ready and (action is None or action['status']!='returned_ok'):
+        raise InputError('form readiness requires an observed successful Testpilot response')
+    observed={}
+    previous_at=action_started
+    previous_elapsed=action['returned_ns'] if ready else 0
+    for row in ready:
+        _exact(row,'slot at elapsed_ns predicate')
+        slot=_form_slot(row['slot'])
+        marker=_instant(row['at'])
+        elapsed=_ns(row['elapsed_ns'])
+        if (slot not in selected_slots or slot in observed or row['predicate'] not in FORM_PREDICATES
+            or not previous_at<=marker<=finish or elapsed is None or elapsed<previous_elapsed):
+            raise InputError('client readiness must follow the tool response and match the selected form')
+        observed[slot]=dict(slot=slot,at=marker.isoformat(),elapsed_ns=elapsed,predicate=row['predicate'])
+        previous_at,previous_elapsed=marker,elapsed
+    missing=[slot for slot in selected if slot not in observed]
+    status='not_selected' if not selected else 'partial' if missing else 'observed'
+    return dict(baseline=dict(at=at.isoformat(),status=state,items=[
+                    dict(slot=slot,form_name=name) for slot,name in inventory.items()],settings_sha256=settings),
+                selection=list(selected),ready=list(observed.values()),missing=missing,status=status)
+
+
 def summarize(document,*,basis):
     if basis not in ('provided_trace','approved_live_capture'):
         raise InputError('unsupported client evidence basis')
-    _exact(document,'schema_version origin driver_version started_at finished_at session before after action issues')
+    version=document.get('schema_version') if type(document) is dict else None
+    if type(version) is not int or version not in PROFILES:
+        raise InputError('unsupported client evidence profile')
+    fields='schema_version origin driver_version started_at finished_at session before after action issues'
+    _exact(document,fields+(' form_observation' if version==2 else ''))
     origin=document['origin']
-    if type(document['schema_version']) is not int or document['schema_version']!=1 or origin not in ('manual','testpilot'):
+    if origin not in ('manual','testpilot') or (version==2 and origin!='testpilot'):
         raise InputError('unsupported client evidence profile')
     if document['driver_version']!=(TESTPILOT_VERSION if origin=='testpilot' else None):
         raise InputError('unsupported client source version')
@@ -129,6 +208,7 @@ def summarize(document,*,basis):
                      platform_build=_text(session['platform_build'],32,nullable=True))
     if origin=='testpilot' and (before or after) and (not session or not session['id'] or not session['platform_build']):
         raise InputError('client snapshots require a recorded Testpilot session')
+    form_observation=_form_observation(document['form_observation'],start,finish,session,action) if version==2 else None
     issues=document['issues']
     if (type(issues) is not list or len(issues)>16
         or any(type(item) is not str or not re.fullmatch(r'[a-z][a-z0-9_]{0,63}',item) for item in issues)
@@ -158,10 +238,16 @@ def summarize(document,*,basis):
         else:
             ready_basis='matched_form_read' if basis=='approved_live_capture' else 'provided_form_read'
             durations['observed_ready']=ready['elapsed_ns']/1e9
-    status='partial' if issues or (action and not ready) else 'observed'
-    if not (before or after or action):
+    selected_ready=form_observation and form_observation['status']=='observed'
+    inventory=form_observation and form_observation['baseline']['status']
+    if form_observation:
+        durations['selected_forms_ready']=(form_observation['ready'][-1]['elapsed_ns']/1e9
+                                           if selected_ready else None)
+    incomplete_forms=form_observation and (inventory!='observed' or form_observation['missing'])
+    status='partial' if issues or incomplete_forms or (action and not (ready or selected_ready)) else 'observed'
+    if not (before or after or action or inventory in ('observed','partial')):
         status='unavailable'
-    return dict(status=status,profile='client-episode-v1',origin=origin,driver_version=document['driver_version'],
+    result=dict(status=status,profile=PROFILES[version],origin=origin,driver_version=document['driver_version'],
         session=session,session_identity_basis=basis,before=before,after=after,action=action,ready_basis=ready_basis,
         timestamps=dict(started_at=start.isoformat(),finished_at=finish.isoformat()),
         durations_seconds=durations,cumulative_indicators=indicators,issues=list(issues),cause=None,
@@ -171,6 +257,10 @@ def summarize(document,*,basis):
             'Counters cover the session window, including observation traffic and other activity. Units and resets within the window are unverified.',
             'An unavailable snapshot or a partial action is not a zero-duration or failed application operation.',
             'The active form does not enumerate the full set of previously opened windows or application handlers.'])
+    if form_observation:
+        result['form_observation']=form_observation
+        result['limitations'].append('The last selected-form observation includes probe overhead. The observed predicates do not assign a refresh duration, order of callbacks or cause.')
+    return result
 
 
 def decode(data):

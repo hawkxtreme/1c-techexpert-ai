@@ -11,7 +11,7 @@ description: "Получить ограниченные наблюдения Pos
 
 Пример: `python techexpert.py postgresql capabilities --database ИМЯ --host УЗЕЛ --user РОЛЬ`. Затем выбирайте activity, locks, database_stats или statements. В лабораторном Docker допустим явно выбранный --docker-container с установленным /opt/pgpro/1c-16/bin/psql. Это не установка и не создание сервиса.
 
-Результат — сохранённый artifact_id. Читайте `artifact ID` и при необходимости `artifact ID --source s1`. Не перепутайте private SQL-тексты с материалом для публичной базы знаний.
+Результат — сохранённый artifact_id. Читайте `artifact ID` и при необходимости `artifact ID --source s1`. В ответе сохраняются числовые идентификаторы и SQL-структура с условными именами. Исторический исходный фрагмент требует локальной проверки перед передачей.
 
 Отсутствующие поля и unavailable остаются неизвестными. statements требует уже подготовленных представлений public.pg_stat_statements; инструмент ничего не включает. [Видимость](../../knowledge/methods/postgresql-visibility.md), [история](../../knowledge/methods/postgresql-history.md). Проверен конкретный PostgreSQL для 1С 16.15; другую версию подтверждайте отдельно.
 

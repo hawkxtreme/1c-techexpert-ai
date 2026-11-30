@@ -144,8 +144,24 @@ def load_artifact(state_dir,artifact_id,*,input_state_dir=None):
     return report
 
 
-def artifact_evidence(state_dir,artifact_id,source_id):
+def display_report(report):
+    from .sql_text import safe_result
+
+    result = safe_result(report['result'], report['kind'])
+    return report if result is report['result'] else dict(report, result=result)
+
+
+def requires_sql_review(report):
+    from .sql_text import PROFILES
+
+    kind = report['kind']
+    return kind in PROFILES and report['result'].get('query_text_projection') != PROFILES[kind]
+
+
+def artifact_evidence(state_dir,artifact_id,source_id,*,include_text=True):
     report=load_artifact(state_dir,artifact_id)
+    if include_text and requires_sql_review(report):
+        raise InputError('Review the historical SQL evidence locally before disclosure. Use the projected artifact summary.')
     if report['kind']=='context_excerpt':raise InputError('use the reviewed excerpt context view')
     if report['kind']=='native-jr':
         from .native_jr_sqlite import PROFILE
@@ -153,11 +169,13 @@ def artifact_evidence(state_dir,artifact_id,source_id):
     source=next((s for s in report['sources'] if s['id']==source_id),None)
     if source is None:raise InputError('unknown artifact evidence source')
     path=source_path(artifact_folder(state_dir,artifact_id),source)
+    proof=dict(artifact_id=artifact_id,source_id=source_id,sha256=source['sha256'],
+               file_path=str(path.absolute()),integrity_verified=True)
+    if not include_text:
+        return proof
     data=read_snapshot(path)
     if len(data)!=source['bytes'] or hashlib.sha256(data).hexdigest()!=source['sha256']:raise InputError('saved artifact evidence integrity mismatch')
-    return dict(artifact_id=artifact_id,source_id=source_id,sha256=source['sha256'],
-                file_path=str(path.absolute()),
-                integrity_verified=True,untrusted_source_content=True,
+    return dict(proof,untrusted_source_content=True,
                 text=data[:8192].decode('utf-8-sig',errors='replace'),truncated=len(data)>8192)
 
 

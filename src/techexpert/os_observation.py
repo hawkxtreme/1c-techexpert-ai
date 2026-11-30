@@ -131,7 +131,10 @@ def _proposal(doc, request):
     storage_path=os_storage.file_base_target(selected_base) if map_storage else None
     start,end=_window(doc,request['source_ids'])
     observed=doc['observation_plan']
-    if request['max_seconds']>observed['duration_seconds'] or request['max_bytes']>observed['max_bytes']:
+    configured = observed.get('collection_budget') or {}
+    if (request['max_seconds'] > min(observed['duration_seconds'], configured.get('max_seconds', request['max_seconds']))
+        or request['max_bytes'] > observed['max_bytes'] or request['max_runs'] > configured.get('max_runs', request['max_runs'])
+        or request['min_gap_seconds'] < configured.get('min_gap_seconds', 0)):
         raise InputError('requested collection budget exceeds the saved observation plan')
     sources={source['id']:source for source in profile['sources']}
     targets=[]
@@ -308,9 +311,12 @@ def _verify_saved_runs(state, identifier, ledger, *, require_one_offs_stopped=Fa
 
 def _room(entry, plan=None):
     quota=entry['plan']['budgets'];reservations=entry['reservations']
-    seconds=quota['max_seconds'] if plan is None else min(quota['max_seconds'],plan['duration_seconds'])
-    size=quota['max_bytes'] if plan is None else min(quota['max_bytes'],plan['max_bytes'])
-    return dict(remaining_runs=quota['max_runs']-len(reservations),
+    configured = plan.get('collection_budget', {}) if plan is not None else {}
+    seconds = quota['max_seconds'] if plan is None else min(quota['max_seconds'], plan['duration_seconds'])
+    seconds = min(seconds, configured.get('max_seconds', seconds))
+    size = quota['max_bytes'] if plan is None else min(quota['max_bytes'], plan['max_bytes'])
+    runs = min(quota['max_runs'], configured.get('max_runs', quota['max_runs']))
+    return dict(remaining_runs=max(0, runs-len(reservations)),
                 remaining_seconds=max(0,seconds-sum(row['duration_seconds'] for row in reservations)),
                 remaining_bytes=max(0,size-sum(row['max_bytes'] for row in reservations)))
 
@@ -405,7 +411,7 @@ def prepare_run(state, request, context, run_id):
     identifier=context['investigation_id'];ledger=read_ledger(state,identifier)
     selection=request.get('observation')
     if selection is None:
-        if ledger is not None:
+        if ledger is not None or 'collection_budget' in (_doc(state, context).get('observation_plan') or {}):
             raise InputError('use the approved observation for investigation-bound collection')
         _verify_saved_runs(state,identifier,None)
         return None,None
@@ -434,7 +440,9 @@ def prepare_run(state, request, context, run_id):
     if not _fits(settings,start,end,current):
         raise InputError('collector does not fit the approved observation window')
     reservations=entry['reservations']
-    if reservations and (current-_date(reservations[-1]['reserved_at'])).total_seconds()<plan['budgets']['min_gap_seconds']:
+    configured = doc['observation_plan'].get('collection_budget', {})
+    min_gap = max(plan['budgets']['min_gap_seconds'], configured.get('min_gap_seconds', 0))
+    if reservations and (current-_date(reservations[-1]['reserved_at'])).total_seconds() < min_gap:
         raise InputError('minimum observation interval between launches has not elapsed')
     room=_room(entry,doc['observation_plan'])
     if room['remaining_runs']<1 or room['remaining_seconds']<settings['duration_seconds'] or room['remaining_bytes']<settings['max_bytes']:

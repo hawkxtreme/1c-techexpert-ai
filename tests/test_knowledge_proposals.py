@@ -102,6 +102,10 @@ class KnowledgeProposalTests(unittest.TestCase):
     def test_review_records_exact_named_decision_and_separate_source_rights(self):
         proposal = self.prepare()
         pid, sha = proposal['proposal_id'],proposal['proposal_sha256']
+        source = proposal['sources_metadata'][SOURCE]
+        self.assertEqual(source['material_type'], 'text')
+        self.assertEqual(source['rights_checked_at'], '2026-11-25')
+        self.assertTrue(source['rights']['conditions_url'])
         review = self.review()
         with self.assertRaisesRegex(InputError,'must not be blank'):
             self.api.record_review(self.state,pid,dict(review,reviewer=' '),expected_sha256=sha,root=self.book)

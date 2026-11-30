@@ -223,6 +223,72 @@ def fix_summary(result):
         requires_ai_interpretation=True)
 
 
+_CLIENT_COUNTERS = {
+    'Вызовы': 'calls',
+    'Длительность': 'duration',
+    'Отправлено': 'sent',
+    'Принято': 'received',
+}
+_CLIENT_BUILD = re.compile(r'[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{1,4}\.[0-9]{1,6}')
+_CLIENT_FORM_SLOT = re.compile(r'f[1-9][0-9]?')
+_CLIENT_SETTINGS_HASH = re.compile(r'[a-f0-9]{64}')
+
+
+def _client_forms(scope, aliases):
+    from .client_episode import FORM_INVENTORY_STATES, FORM_PREDICATES
+    baseline = scope['baseline']
+    settings = identifier(baseline['settings_sha256'], _CLIENT_SETTINGS_HASH)
+    return dict(
+        baseline=dict(at=timestamp(baseline['at']), status=enum(baseline['status'], FORM_INVENTORY_STATES),
+                      settings_alias=aliases('client_settings', settings),
+                      items=[dict(slot=identifier(row['slot'], _CLIENT_FORM_SLOT),
+                                  form=aliases('client_form', row['form_name'])) for row in baseline['items']]),
+        status=enum(scope['status'], ('not_selected', 'partial', 'observed')),
+        selection=[identifier(slot, _CLIENT_FORM_SLOT) for slot in scope['selection']],
+        missing=[identifier(slot, _CLIENT_FORM_SLOT) for slot in scope['missing']],
+        ready=[dict(slot=identifier(row['slot'], _CLIENT_FORM_SLOT), at=timestamp(row['at']),
+                    elapsed_ns=number(row['elapsed_ns']), predicate=enum(row['predicate'], FORM_PREDICATES))
+               for row in scope['ready']])
+
+
+def client_episode(result, aliases):
+    session = result['session']
+    action = result['action']
+    counters = result['cumulative_indicators']
+    recognized = []
+    for counter in counters:
+        name = _CLIENT_COUNTERS.get(counter['counter'])
+        if name:
+            recognized.append(dict(name=name, unit=None, **measurements(counter, ('before', 'after', 'delta')),
+                                   status=enum(counter['status'], ('observed_nonnegative_difference',
+                                        'missing_snapshot_or_counter', 'decreased_or_reset'))))
+
+    view=dict(
+        profile=result['profile'],
+        status=enum(result['status'], ('observed', 'partial', 'unavailable', 'cancelled')),
+        origin=enum(result['origin'], ('manual', 'testpilot')),
+        basis=enum(result['session_identity_basis'], ('provided_trace', 'approved_live_capture')),
+        client=dict(platform_build=identifier(session['platform_build'], _CLIENT_BUILD),
+                    client_type=enum(session['client_type'], ('thin', 'thick', 'web')),
+                    database_mode=enum(session['database_mode'], ('file', 'server'))) if session else None,
+        timestamps={key: timestamp(result['timestamps'].get(key)) for key in ('started_at', 'finished_at')},
+        action_status=enum(action['status'], ('reported', 'outcome_unknown', 'returned_ok', 'returned_error'))
+                      if action else None,
+        action_started_at=timestamp(action['started_at']) if action else None,
+        ready_at=timestamp(action['ready']['at']) if action and action['ready'] else None,
+        ready_basis=enum(result['ready_basis'], ('operator_reported_marker', 'provided_form_read', 'matched_form_read')),
+        form_aliases={key: aliases('client_form', (result.get(key) or {}).get('form_name'))
+                      for key in ('before', 'after')},
+        durations_seconds=measurements(result['durations_seconds'],
+            ('tool_response', 'observed_ready', 'reported_wall_clock', 'application_write', 'refresh')),
+        counters=recognized, other_counters=len(counters)-len(recognized),
+        issue_count=len(result['issues']), requires_ai_interpretation=True)
+    if result['profile']=='client-episode-v2':
+        view['form_observation']=_client_forms(result['form_observation'], aliases)
+        view['durations_seconds']['selected_forms_ready']=number(result['durations_seconds']['selected_forms_ready'])
+    return view
+
+
 def apdex_setup(result):
     from .apdex_preparation import ACTIONS, BSP_MARKERS, CONFIG_STATES, SAMPLE_STATES
     from .apdex_cases import SAMPLE_PROFILE

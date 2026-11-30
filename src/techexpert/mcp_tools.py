@@ -35,7 +35,8 @@ SETUP_ACTION='init-setup'
 PROGRESS='techexpert_investigation_progress'
 ATTACH_SCHEMA=cap.obj(dict(run_id=RUN,revision=cap.integer(1,1000,1)),('run_id','revision'))
 SETUP_SCHEMA=cap.obj(dict(action=cap.string(8, enum=['open','status','close']), operation_key=IDENTITY,
-    investigation_id=CALL, entrypoint_sha256=cap.SHA256, ttl_seconds=dict(type='integer', minimum=1, maximum=900)),
+    investigation_id=CALL, entrypoint_sha256=cap.SHA256, ttl_seconds=dict(type='integer', minimum=1, maximum=900),
+    section=cap.string(12, enum=['sources', 'observation'])),
     ('action','operation_key'))
 
 
@@ -152,6 +153,8 @@ def prepare(name,arguments,profile='full'):
         request = cap.validate(arguments, SETUP_SCHEMA)
         if request['action'] == 'open':
             request.setdefault('ttl_seconds', 900)
+            if request.get('section') == 'observation' and not request.get('investigation_id'):
+                raise InputError('Select an exact investigation to prepare observation settings.')
         elif set(request) != {'action','operation_key'}:
             raise InputError('Status and close accept the original setup key only.')
         return SETUP_ACTION,request,None

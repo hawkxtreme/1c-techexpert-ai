@@ -185,6 +185,13 @@ def catalogue(operation=None):
     if operation is not None and operation not in ROUTES:raise InputError('unknown registered operation')
     return dict(schema_version=1,operations=[dict(id=key,**deepcopy(value)) for key,value in sorted(ROUTES.items()) if operation is None or key==operation],
         arbitrary_code_execution=False,server_license_required=False,
+        local_hypothesis_sources=dict(command='chat-export', profile='telegram-desktop-single-chat-json-v1',
+                                      support='reference_schema_and_control_fixtures', raw_text_returned=False,
+                                      message_context=True, reviewed_excerpt_view='reviewed-excerpt',
+                                      account_catalogue='chat-export chats',
+                                      selected_account_profile='telegram-desktop-account-chat-json-v1',
+                                      html_profile='telegram-desktop-chat-html-v1',
+                                      html_pages='explicit_selection'),
         limits=dict(memory_bytes=1024*MIB,owned_disk_bytes=256*MIB,free_disk_floor_bytes=10*1024**3,
             memory_enforcement=dict(windows='managed CLI controller and nested local worker Jobs',linux='inherited per-process address space; concurrent tree memory not capped or measured'),
             timeout_scope='managed CLI controller admission/replay/verification/commit and owned workers; deadline from invocation start, bounded cleanup afterward',
@@ -196,24 +203,27 @@ def catalogue(operation=None):
         not_yet_managed=['source export execution','investigation/profile mutations','knowledge-use','incident drafts'])
 
 def normalize_request(value):
-    from .check_history import READS
-    from .context_intake import PRESENTATION, validate as validate_intake
-    from .os_observation import binding_schema, sampler_arguments
-    from . import profile_journals, tj_time_correction
+    if not isinstance(value,dict):raise InputError('operation request must be an object')
+    raw=dict(value)
     identity=string(128,pattern='[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}')
-    schema=obj(dict(schema_version=dict(type='integer',minimum=1,maximum=1),operation_key=identity,executor_id=identity,operation=string(64),
+    fields=dict(schema_version=dict(type='integer',minimum=1,maximum=1),operation_key=identity,executor_id=identity,operation=string(64),
         arguments=dict(type='object',maxProperties=32,additionalProperties={}),
-        presentation=string(24,enum=[PRESENTATION]),repeat_reason=REPEAT_REASON,observation=binding_schema(),
+        repeat_reason=REPEAT_REASON,
         budget=obj(dict(timeout_seconds=dict(type='number',minimum=.1,maximum=1830),max_result_bytes=integer(16384,MAX_RESULT,MAX_RESULT))),
-        context=obj(dict(investigation_id=CASE,expected_revision=integer(1,1000,1)),('investigation_id','expected_revision'))),
-        ('schema_version','operation_key','executor_id','operation','arguments'))
+        context=obj(dict(investigation_id=CASE,expected_revision=integer(1,1000,1)),('investigation_id','expected_revision')))
+    if 'presentation' in raw:
+        from .context_intake import PRESENTATION, validate as validate_intake
+        fields['presentation']=string(24,enum=[PRESENTATION])
+    if 'observation' in raw:
+        from .os_observation import binding_schema, sampler_arguments
+        fields['observation']=binding_schema()
+    schema=obj(fields,('schema_version','operation_key','executor_id','operation','arguments'))
     # Validate the outer object without interpreting arguments until the route is known.
-    raw=dict(value) if isinstance(value,dict) else value
-    if not isinstance(raw,dict):raise InputError('operation request must be an object')
     arguments=raw.get('arguments');raw['arguments']={}
     result=validate(raw,schema);operation=result['operation']
     if operation not in ROUTES:raise InputError('operation is not in the executable catalogue')
     if 'repeat_reason' in result:
+        from .check_history import READS
         if operation not in READS or 'context' not in result or 'presentation' in result:
             raise InputError('repeat reason requires a managed read of saved investigation evidence')
         result['repeat_reason']=result['repeat_reason'].strip()
@@ -223,10 +233,12 @@ def normalize_request(value):
     selected_journal = type(arguments) is dict and 'profile_journal' in arguments
     corrected_journal = type(arguments) is dict and 'retained_tj' in arguments
     if selected_journal:
+        from . import profile_journals
         if operation not in profile_journals.OPERATIONS or 'presentation' not in result or 'context' not in result or planned:
             raise InputError('a configured journal selection requires protected intake in an investigation')
         args = profile_journals.normalize(_sys.modules[__name__], operation, arguments)
     elif corrected_journal:
+        from . import tj_time_correction
         if operation != 'case.analyze' or 'presentation' not in result or 'context' not in result or planned:
             raise InputError('a retained TJ correction requires protected intake in an investigation')
         args = tj_time_correction.normalize(_sys.modules[__name__], arguments)
@@ -353,8 +365,8 @@ def execute(operation,args,state,output,*,stop=None,memory_bytes=None):
         else:data=collect_os(output,args,should_stop=stop) if operation=='os.collect' else import_os(output,args['measurements'],expected_sha256=args.get('expected_sha256'))
         targets=[dict(kind='artifacts',id=data['artifact_id'])]
     elif operation=='artifact.show':
-        from .artifacts import load_artifact
-        data=load_artifact(state,args['artifact_id'])
+        from .artifacts import display_report, load_artifact
+        data=display_report(load_artifact(state,args['artifact_id']))
         if data['kind']=='knowledge_use':
             from .knowledge_review import review_use
             data=dict(data,knowledge_review=review_use(state,args['artifact_id']))

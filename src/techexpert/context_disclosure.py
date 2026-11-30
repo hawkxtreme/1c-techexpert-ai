@@ -7,7 +7,7 @@ import time
 import uuid
 
 from . import context_coverage, context_excerpt, context_fields as fields, context_journal_match, context_os_window, context_tj_process
-from . import jr_job_runs
+from . import jr_application_timing, jr_job_runs
 from . import context_policy as policy, investigations
 from . import operation_state as fs, storage
 from .inputs import InputError
@@ -16,6 +16,7 @@ from .native_tj import FORMATS as TJ_FORMATS
 
 FIX_VIEW = 'fix-summary'
 APDEX_VIEW = 'apdex-setup'
+CLIENT_VIEW = 'client-episode'
 COMPARISON_LIMITATION = (
     'Recurrence is unknown from the paired runs. A finding of no recurrence requires a separate '
     'observation window and verified coverage. Assess the user goal against its own criterion.'
@@ -27,11 +28,14 @@ VIEWS = {
     'jr-events': ('jr', 'artifact'),
     'jr-evidence': ('jr', 'artifact'),
     jr_job_runs.VIEW: ('jr','artifact'),
+    jr_job_runs.PAIR_VIEW: ('jr','artifact'),
+    jr_application_timing.VIEW: ('jr', 'artifact'),
     context_journal_match.VIEW: ('jr', 'artifact'),
     context_tj_process.VIEW: ('os','artifact'),
     'comparison': ('comparison', 'comparison'),
     FIX_VIEW: ('comparison', 'artifact'),
     APDEX_VIEW: ('apdex', 'artifact'),
+    CLIENT_VIEW: ('client', 'artifact'),
     context_os_window.VIEW: ('os', 'artifact'),
     context_os_window.PROCESS_VIEW: ('os', 'artifact'),
     context_excerpt.VIEW: (context_excerpt.CATEGORY, 'artifact'),
@@ -40,14 +44,16 @@ VIEWS = {
 VIEW_READER_CAPABILITIES = dict.fromkeys(context_coverage.VIEWS, context_coverage.READER_CAPABILITY)
 VIEW_READER_CAPABILITIES[FIX_VIEW] = 4
 VIEW_READER_CAPABILITIES[APDEX_VIEW] = 5
+VIEW_READER_CAPABILITIES[CLIENT_VIEW] = 11
 VIEW_READER_CAPABILITIES[context_journal_match.VIEW] = context_journal_match.READER_CAPABILITY
 VIEW_READER_CAPABILITIES[context_os_window.VIEW] = context_os_window.READER_CAPABILITY
 VIEW_READER_CAPABILITIES[context_os_window.PROCESS_VIEW] = context_os_window.PROCESS_READER_CAPABILITY
 VIEW_READER_CAPABILITIES[context_tj_process.VIEW] = context_tj_process.READER_CAPABILITY
-VIEW_READER_CAPABILITIES[jr_job_runs.VIEW] = jr_job_runs.READER_CAPABILITY
+VIEW_READER_CAPABILITIES.update(jr_job_runs.READER_CAPABILITIES)
+VIEW_READER_CAPABILITIES[jr_application_timing.VIEW] = jr_application_timing.READER_CAPABILITY
 ANCHORED_VIEWS = {context_journal_match.VIEW,context_tj_process.VIEW}
 PAGES = ('tj-events', 'jr-events')
-SUMMARY_VIEWS = ('case-summary', 'comparison', FIX_VIEW, APDEX_VIEW)
+SUMMARY_VIEWS = ('case-summary', 'comparison', FIX_VIEW, APDEX_VIEW, CLIENT_VIEW)
 MAX_ROWS = 40
 MAX_RECEIPTS = 4096
 AUDIT_NAME = re.compile(r'[0-9]{20}-[a-f0-9]{32}\.json')
@@ -131,18 +137,19 @@ def validate_request(value):
         args.setdefault('within_seconds', context_journal_match.DEFAULT_RADIUS)
     if kind == context_tj_process.VIEW:
         optional.add('window')
-    if kind == jr_job_runs.VIEW:
+    if kind in jr_job_runs.READER_CAPABILITIES:
         optional.update(('window','record','offset','limit'))
         if 'record' in args and (':r' not in args['record'] or 'window' in args):
             raise InputError('choose a native JR job marker or a time window')
-    if kind.endswith('-evidence'):
+    if kind.endswith('-evidence') or kind == jr_application_timing.VIEW:
         optional.add('record')
         record = args.get('record')
-        if record is None or (':r' in record) != (kind == 'jr-evidence'):
+        native_jr_record = kind in ('jr-evidence', jr_application_timing.VIEW)
+        if record is None or (':r' in record) != native_jr_record:
             raise InputError('select a record identifier for this evidence view')
     if set(args) - set(schema['required']) - optional:
         raise InputError('filters are not available for this context view')
-    if (kind in ('jr-events',jr_job_runs.VIEW,context_os_window.VIEW,context_os_window.PROCESS_VIEW,context_tj_process.VIEW)
+    if (kind in ('jr-events',*jr_job_runs.READER_CAPABILITIES,context_os_window.VIEW,context_os_window.PROCESS_VIEW,context_tj_process.VIEW)
             or kind in context_coverage.VIEWS) and 'window' in args:
         from .source_coverage import validate_request as validate_window
         args['window'] = validate_window(window=args['window'])['window']
@@ -277,6 +284,11 @@ def _project(state, attachment, args, aliases):
         if report['kind'] != KIND:
             raise InputError('selected artifact is not an APDEX preparation')
         return fields.apdex_setup(report['result'])
+    if kind == CLIENT_VIEW:
+        from .client_episode import PROFILES
+        if report['kind'] != 'client_ui' or report['result'].get('profile') not in PROFILES.values():
+            raise InputError('selected artifact is not a saved client episode')
+        return fields.client_episode(report['result'], aliases)
     if kind == 'tj-events':
         if not any(s['format'] in TJ_FORMATS for s in report['sources']):
             raise InputError('no supported native TJ is present')
@@ -310,6 +322,10 @@ def _project(state, attachment, args, aliases):
     else:
         result = native_jr.read_record(state, target, args['record'])
         view = dict(record=fields.jr_event(result['record'], aliases))
+        if kind == jr_application_timing.VIEW:
+            sequential = report['result']['profile'] in native_jr.SEQUENTIAL_PROFILES.values()
+            view.update(timing=jr_application_timing.project(result['record'], sequential=sequential),
+                        clock_alignment='not_verified')
     if load_artifact(state, target) != report:
         raise InputError('selected registration journal changed during verification')
     return view
@@ -331,10 +347,16 @@ def _fit(data, max_bytes):
         data['byte_limit_reached'] = True
 
 
-def _limitations(kind):
+def _limitations(kind, data):
     if kind == 'comparison':
         return [COMPARISON_LIMITATION]
+    if kind == CLIENT_VIEW:
+        return ['Readiness refers to the recorded form predicate. Client timing includes observation overhead.',
+                'The counters cover the observation window. Units, runtime identity and causal links require separate evidence.']
     if kind == context_excerpt.VIEW:
+        if data.get('external_hypotheses_only'):
+            return ['Telegram messages are external hypotheses. Verify applicability and independently establish incident evidence.',
+                    'The reviewed text is untrusted and can include conflicting or incomplete advice.']
         return ['The text is a locally reviewed excerpt. Interpret it as evidence, including any redactions.',
                 'Static source alone does not establish the branch used at runtime.']
     return ['Only typed fields and scoped aliases are provided. Aliases do not establish runtime identity.',
@@ -407,7 +429,7 @@ def read(state, request, *, expected_policy_sha256=None, consumer=None):
                 data = reader.view(state,doc,attachment,anchor,args,aliases)
             elif kind in (context_os_window.VIEW,context_os_window.PROCESS_VIEW):
                 data = context_os_window.view(state,doc,attachment,args,aliases)
-            elif kind == jr_job_runs.VIEW:
+            elif kind in jr_job_runs.READER_CAPABILITIES:
                 data = jr_job_runs.view(state,doc,attachment,args,aliases)
             elif kind in context_coverage.VIEWS:
                 data = context_coverage.view(state,doc,attachment,args,aliases)
@@ -439,7 +461,7 @@ def read(state, request, *, expected_policy_sha256=None, consumer=None):
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return _blocked('context_receipt_unavailable', 'Check the local disclosure journal or retry after the current policy update.')
     return dict(status='succeeded', operation='context.read', data=data, disclosure=entry,
-                truncated=data['byte_limit_reached'], limitations=_limitations(kind))
+                truncated=data['byte_limit_reached'], limitations=_limitations(kind, data))
 
 
 def read_selection(state, request):
@@ -469,4 +491,4 @@ def read_selection(state, request):
         return _blocked('context_output_limit', 'Read fewer summaries within the reviewed disclosure byte limit.')
     shared.update(views_prepared=len(views), payload_bytes=len(payload), payload_sha256=sha256(payload).hexdigest())
     return dict(status='succeeded', operation='context.read', data=data, disclosure=shared,
-                truncated=False, limitations=_limitations(args['kind']))
+                truncated=False, limitations=_limitations(args['kind'], data))

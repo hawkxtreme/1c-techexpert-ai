@@ -11,6 +11,8 @@ from urllib.parse import urlsplit
 from .inputs import InputError
 from .discovery import connection_parameters,describe_connection
 
+INFO_KINDS = ('ras_info', 'windows_com_info')
+
 
 def _field(value,limit=2048,empty=False):
     if (not isinstance(value,str) or len(value)>limit or any(ord(c)<32 for c in value) or (not empty and not value.strip())
@@ -21,7 +23,7 @@ def _field(value,limit=2048,empty=False):
 def validate_registration(value):
     fields={'kind','source_path','source_sha256','entry_id','entry_name','mode','connection','captured_at'}
     if type(value) is not dict:raise InputError('unsupported registration metadata')
-    if value.get('kind') in ('ras','ras_info'):return _validate_ras(value)
+    if value.get('kind') in ('ras', *INFO_KINDS):return _validate_ras(value)
     if set(value)!=fields or value.get('kind')!='starter':raise InputError('unsupported registration metadata')
     result={key:_field(item,128 if key=='entry_id' else 120 if key=='entry_name' else 80 if key=='captured_at' else 2048,empty=key in ('entry_id','connection')) for key,item in value.items()}
     if not re.fullmatch('[a-f0-9]{64}',result['source_sha256']):raise InputError('invalid registration source digest')
@@ -65,9 +67,10 @@ def _validate_ras(value):
     from .rac import UUID,RacClient
     fields={'kind','endpoint','cluster_id','infobase_id','docker_container','executable','entry_name','mode','connection','captured_at','snapshot_sha256','ras_connection_sha256'}
     fields|={'cluster_host','cluster_port'} if value['kind']=='ras' else {'properties'}
+    if value['kind']=='windows_com_info':fields.add('windows_observation')
     if set(value)!=fields or value['mode']!='server':raise InputError('unsupported RAS registration metadata')
     result={key:_field(item,120 if key=='entry_name' else 80 if key=='captured_at' else 2048,empty=key=='cluster_host')
-        for key,item in value.items() if key not in ('docker_container','cluster_port','properties')}
+        for key,item in value.items() if key not in ('docker_container','cluster_port','properties','windows_observation')}
     result['docker_container']=value['docker_container']
     if value['docker_container'] is not None:_field(value['docker_container'],128)
     RacClient(result['endpoint'],executable=result['executable'],docker_container=result['docker_container'])
@@ -92,6 +95,9 @@ def _validate_ras(value):
         result['properties']={key:_field(item,512 if key=='db-server' else 128,empty=key not in ('infobase','name')) for key,item in props.items()}
         if result['properties'].get('infobase','').lower()!=result['infobase_id'].lower():raise InputError('RAS info does not identify the registered infobase')
         if result['properties'].get('name')!=result['entry_name']:raise InputError('RAS info name disagrees with registration')
+        if value['kind']=='windows_com_info':
+            from .windows_cluster import validate_observation
+            result['windows_observation'] = validate_observation(result, value['windows_observation'])
     return result
 
 
@@ -175,18 +181,31 @@ def source_suggestions(profile):
     for base in graph['bases']:
         cluster=clusters.get(base['cluster_id']);connection=connections.get(cluster['ras_connection_id']) if cluster else None
         if base['mode']!='server' or connection is None:continue
-        usable=[r for r in base.get('registrations',[]) if r['kind']=='ras_info'
+        usable=[r for r in base.get('registrations',[]) if r['kind'] in INFO_KINDS
             and r['infobase_id'].lower()==base['reported_identity'].lower() and r['cluster_id'].lower()==cluster['reported_identity'].lower()
             and r['ras_connection_sha256']==ras_connection_signature(connection)]
-        if len(usable)!=1:continue
-        record=usable[0];props=record['properties'];engine={'PostgreSQL':'postgresql','MSSQLServer':'sqlserver'}.get(props.get('dbms'))
+        if not usable or len({r['kind'] for r in usable}) != len(usable):
+            continue
+        if len(usable) == 2 and usable[0]['properties'] != usable[1]['properties']:
+            continue
+        record = min(usable, key=lambda r: INFO_KINDS.index(r['kind']))
+        props = record['properties']
+        engine = {'PostgreSQL':'postgresql', 'MSSQLServer':'sqlserver'}.get(props.get('dbms'))
         host=props.get('db-server','');name=props.get('db-name','')
         # Composite/instance/port syntax is displayed as metadata, never guessed.
-        if engine is None or not name or re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}',host) is None:continue
-        key=(engine,host.casefold(),record['docker_container'])
-        row=suggestions.setdefault(key,dict(type='sql',host=host,path='',base_ids=[],settings=dict(engine=engine,port=5432 if engine=='postgresql' else 1433,databases={}),
-            basis='reported_selected_ras_info',port_basis='default_requires_confirmation',connected=False,captured_at=record['captured_at'],namespace=record['docker_container']))
-        row['base_ids'].append(base['id']);row['settings']['databases'][base['id']]=name
+        if (engine is None or not re.fullmatch(r'[\w][\w.-]{0,127}',name)
+            or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,252}',host)):
+            continue
+        basis = 'reported_windows_com_info' if record['kind']=='windows_com_info' else 'reported_selected_ras_info'
+        key = (engine, host.casefold(), record['docker_container'])
+        row = suggestions.setdefault(key, dict(type='sql', host=host, path='', base_ids=[],
+            settings=dict(engine=engine, port=5432 if engine=='postgresql' else 1433, databases={}),
+            basis=basis, port_basis='default_requires_confirmation', connected=False,
+            captured_at=record['captured_at'], namespace=record['docker_container']))
+        if row['basis'] != basis:
+            row['basis'] = 'reported_cluster_properties'
+        row['base_ids'].append(base['id'])
+        row['settings']['databases'][base['id']] = name
     return list(suggestions.values())
 
 
@@ -297,7 +316,8 @@ def apply_registration_claims(profile,updates=None,*,previous=None):
             incoming=[r for r in incoming if not (registration_key(r) in retained and same(retained[registration_key(r)],view) and not same(r,view))]
         records=merge_registrations(history,incoming);base['registrations']=records
         target=configuration_key(view['mode'],view['connection'])
-        connected=[r for r in records if (configuration_key(r['mode'],r['connection'])==target if target is not None else r['connection']==view['connection'])]
+        connected=[r for r in records if r['kind']!='windows_com_info'
+            and (configuration_key(r['mode'],r['connection'])==target if target is not None else r['connection']==view['connection'])]
         connected=[r for r in connected if r['kind']=='starter' or ras_context(base,r) is not None]
         # Selected info may enrich a known direct connection only through an
         # already bound UUID and the unchanged, scoped RAC connection.

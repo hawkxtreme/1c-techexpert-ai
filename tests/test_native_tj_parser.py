@@ -36,6 +36,17 @@ class NativeTJParserTests(unittest.TestCase):
         self.assertIsNone(record['start_timestamp_utc'])
         self.assertNotIn('kind', record)
 
+    def test_windows_server_build_accepts_the_observed_hourly_text_profile(self):
+        profile = self.profile(dict(FOLDER, platform_version='8.3.27.2074'), 'rphost_3/26111609.log')
+        raw = b'04:05.123456-250000,DBMSSQL,2,p:processName=example,SessionID=7\n'
+        result = self.parse(raw, profile)
+        self.assertEqual(result['status'], 'parsed')
+        self.assertEqual(result['records'][0]['properties']['SessionID'], '7')
+        self.assertEqual(result['records'][0]['timestamp_utc'], '2026-11-16T06:04:05.123456+00:00')
+        for change in ({'placement': 'plain'}, {'format': '1c-tj-json-v1'}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'requires the hourly text'):
+                self.profile(dict(profile, **change))
+
     def test_plain_date_and_negative_offset(self):
         profile = self.profile(dict(PLAIN, utc_offset='-05:30'), 'rphost_1.log')
         result = self.parse(b'2026-11-16T09:04:05.123456-0,UNKNOWN_EVENT,0,k=v\n', profile)

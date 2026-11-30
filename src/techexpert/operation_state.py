@@ -89,7 +89,15 @@ def plan_schema(request):
         return 2
     if request.get('operation') == 'os.collect' and 'storage_path' in request['arguments']:
         return 2
-    if request.get('operation') != 'code.context':
+    operation = request.get('operation')
+    if operation in ('client.observe', 'code.execute'):
+        from .testpilot_navigation import operation_reader
+        arguments = request['arguments']
+        if operation == 'client.observe':
+            return operation_reader(arguments)
+        grants = arguments.get('scope', {}).get('testpilot', ())
+        return max((operation_reader(grant['settings']) for grant in grants), default=1)
+    if operation != 'code.context':
         return 1
     from .context_disclosure import VIEW_READER_CAPABILITIES
     views = request.get('arguments', {}).get('scope', {}).get('views', [])

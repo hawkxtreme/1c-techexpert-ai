@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .inputs import InputError
 from .operation_state import StateSpaceError
-from .profiles import doctor, load_profile
+from .profiles import SOURCE_TYPES, doctor, load_profile
 from .state_location import StateLocationError
 from .storage import (ROOT, investigate, load_case, read_evidence, list_native_events,
                       compare_cases, load_comparison)
@@ -74,12 +74,21 @@ def main(argv=None):
     apply_setup = setup_steps.add_parser('apply')
     apply_setup.add_argument('plan', type=Path)
     apply_setup.add_argument('--expected-sha256', required=True)
+    check_setup = setup_steps.add_parser('check', help='check one explicitly selected source from a profile preview')
+    check_setup.add_argument('plan', type=Path)
+    check_setup.add_argument('--expected-sha256', required=True)
+    check_setup.add_argument('--source', required=True)
+    check_setup.add_argument('--base', help='selected infobase ID for an SQL check')
+    check_setup.add_argument('--query', help='fixed SQL adapter query (default: capabilities)')
+    check_setup.add_argument('--start', help='Query Store period start in ISO 8601 with offset')
+    check_setup.add_argument('--end', help='Query Store period end in ISO 8601 with offset')
     setup_ras = setup_steps.add_parser('discover-ras', help='read registered infobases from an explicitly selected RAS')
     setup_ras.add_argument('--endpoint', required=True)
     setup_ras.add_argument('--executable', default='rac')
     setup_ras.add_argument('--docker-container')
     setup_ras.add_argument('--cluster')
     setup_ras.add_argument('--infobase')
+    setup_ras.add_argument('--properties-via', choices=['ras', 'windows-com'], default='ras')
     from . import context_disclosure, context_policy
     commands.add_parser('context-intake', help='save selected diagnostics with a metadata-only response').add_argument('request',type=Path)
     context_attach=commands.add_parser('context-attach', help='link an existing protected intake to the chosen investigation revision')
@@ -154,11 +163,44 @@ def main(argv=None):
     events.add_argument('--limit', type=int, default=20)
     events.add_argument('--linked-run', action='store_true', help='only records inside the verified job marker window')
     events.add_argument('--start');events.add_argument('--end')
-    init = commands.add_parser('init')
-    init.add_argument('--open-browser', action='store_true')
+    init = commands.add_parser('init', help='configure sources for the environment or a selected investigation')
+    init_surface = init.add_mutually_exclusive_group()
+    init_surface.add_argument('--open-browser', action='store_true')
+    init_surface.add_argument('--cli', action='store_true', help='configure sources interactively in the terminal')
     init.add_argument('--ttl', type=int, default=900)
     init.add_argument('--investigation')
+    init.add_argument('--observation', action='store_true', help='prepare an observation in the selected investigation')
+    init.add_argument('--resume', help='resume a saved draft in --cli')
     init.add_argument('--entrypoint-sha256')
+    chat = commands.add_parser('chat-export', help='locally search a selected chat from a Telegram Desktop JSON or HTML export')
+    chat_steps = chat.add_subparsers(dest='chat_step', required=True)
+    chat_list = chat_steps.add_parser('chats', help='list chat selectors in a Telegram account JSON export')
+    chat_list.add_argument('path', type=Path)
+    chat_list.add_argument('--filter', help='find chat titles or types locally')
+    chat_inspect = chat_steps.add_parser('inspect', help='inspect a selected Telegram chat without importing it')
+    chat_inspect.add_argument('path', type=Path)
+    chat_inspect.add_argument('--chat', help='select a chat from the account catalogue')
+    chat_inspect.add_argument('--page', type=Path, action='append', default=[], help='add a selected HTML page of the same chat')
+    chat_import = chat_steps.add_parser('import', help='save a private hypothesis source for the selected investigation')
+    chat_import.add_argument('path', type=Path)
+    chat_import.add_argument('--expected-sha256', help='match the inspected export or HTML page selection SHA-256')
+    chat_import.add_argument('--chat', help='select a chat from the account catalogue')
+    chat_import.add_argument('--page', type=Path, action='append', default=[], help='add a selected HTML page of the same chat')
+    chat_search = chat_steps.add_parser('search', help='find message numbers and timestamps in a saved source')
+    chat_search.add_argument('source_id')
+    chat_search.add_argument('query')
+    chat_message = chat_steps.add_parser('message', help='locate a message, its parent and direct replies in the saved snapshot')
+    chat_message.add_argument('source_id')
+    chat_message.add_argument('message_id', type=int)
+    chat_preview = chat_steps.add_parser('prepare-excerpt', help='prepare 1 to 4 selected messages for local review')
+    chat_preview.add_argument('source_id')
+    chat_preview.add_argument('message_ids', type=int, nargs='+')
+    for step in (chat_list, chat_search, chat_message):
+        step.add_argument('--offset', type=int, default=0)
+        step.add_argument('--limit', type=int, default=20)
+    for step in (chat_import, chat_search, chat_message, chat_preview):
+        step.add_argument('--investigation', required=True)
+        step.add_argument('--revision', type=int, required=True)
     knowledge = commands.add_parser('knowledge')
     knowledge.add_argument('query')
     knowledge.add_argument('--environment',type=Path)
@@ -241,7 +283,9 @@ def main(argv=None):
     sql.add_argument('--executable',default='sqlcmd');sql.add_argument('--docker-container')
     sql.add_argument('--client-variant',choices=('auto','go','odbc18'),default='auto')
     sql.add_argument('--trust-server-certificate',action='store_true');sql.add_argument('--start');sql.add_argument('--end')
-    commands.add_parser('client-endpoint',help='passive identity check for an explicitly selected local TestClient port').add_argument('port',type=int)
+    client_endpoint=commands.add_parser('client-endpoint',help='passive identity check for an explicitly selected local TestClient port')
+    client_endpoint.add_argument('port',type=int)
+    client_endpoint.add_argument('--details',action='store_true',help='report the observed build as well as the endpoint')
     commands.add_parser('client-import',help='import supplied normalized client observations').add_argument('path',type=Path)
     source_snapshot=commands.add_parser('source-snapshot')
     source_snapshot.add_argument('path',type=Path)
@@ -296,7 +340,7 @@ def main(argv=None):
     commands.add_parser('templates')
     template_save=commands.add_parser('template-save',help='save an inert private template variant, without source access')
     template_save.add_argument('request',type=Path);template_save.add_argument('--expected-revision',type=int,required=True)
-    help_source=commands.add_parser('source-help');help_source.add_argument('type',choices=('tj','jr','source','sql','rac','os'))
+    help_source=commands.add_parser('source-help');help_source.add_argument('type',choices=SOURCE_TYPES)
     template=commands.add_parser('template');template.add_argument('template_id');template.add_argument('--variant')
     template.add_argument('--revision',type=int)
     template.add_argument('--database-mode',choices=('file','server','unknown'))
@@ -482,13 +526,20 @@ def main(argv=None):
             elif args.setup_step == 'discover-ras':
                 from .profiles import discover_ras
                 result = discover_ras(args.endpoint, executable=args.executable, docker_container=args.docker_container,
-                                      cluster=args.cluster, infobase=args.infobase)
+                                      cluster=args.cluster, infobase=args.infobase, properties_via=args.properties_via)
             elif args.setup_step == 'preview':
                 request = json_value(read_snapshot(args.request, 2 * 1024**2).decode('utf-8-sig'), reject_duplicates=True)
                 result = profile_setup.preview(args.state_dir, request)
             else:
                 plan = json_value(read_snapshot(args.plan, 2 * 1024**2).decode('utf-8-sig'), reject_duplicates=True)
-                result = profile_setup.apply(args.state_dir, plan, expected_sha256=args.expected_sha256)
+                if args.setup_step == 'check':
+                    window = None if args.start is None and args.end is None else dict(start=args.start, end=args.end)
+                    result = profile_setup.check(args.state_dir, plan, expected_sha256=args.expected_sha256,
+                                                 source_id=args.source, base_id=args.base, query=args.query, window=window)
+                else:
+                    result = profile_setup.apply(args.state_dir, plan, expected_sha256=args.expected_sha256)
+                    emit(result)
+                    return 0 if result['status'] == 'applied' and result['current_profile_updated'] is not None else 1
         elif args.command == 'profile':
             result = load_profile(args.state_dir, revision=args.revision) or dict(status='not_configured', next_step='init')
             if args.resolved and result.get('schema_version'):
@@ -555,17 +606,55 @@ def main(argv=None):
             result = list_native_events(args.state_dir, args.case_id, source_id=args.source, event=args.event,
                                         properties=filters, offset=args.offset, limit=args.limit, linked_run=args.linked_run,window=window)
         elif args.command == 'init':
+            if args.observation and (args.cli or not args.investigation):
+                raise InputError('--observation requires a selected investigation and opens its setup page')
+            if args.resume and not args.cli:
+                raise InputError('--resume requires --cli')
+            if args.cli:
+                from .terminal_setup import run_setup
+
+                if hasattr(sys.stdin, 'reconfigure'):
+                    sys.stdin.reconfigure(encoding='utf-8')
+                if hasattr(sys.stderr, 'reconfigure'):
+                    sys.stderr.reconfigure(encoding='utf-8')
+                result = run_setup(args.state_dir, investigation_id=args.investigation, resume_id=args.resume,
+                                   entrypoint_sha256=args.entrypoint_sha256)
+                emit(result)
+                return {'blocked': 2, 'state_storage_blocked': 2, 'saved_unbound': 1,
+                        'cancelled': 130}.get(result['status'], int(result.get('materials_pending', False)))
             from .gui import run_gui
             return run_gui(args.state_dir, open_browser=args.open_browser, ttl=args.ttl,
-                           investigation_id=args.investigation, entrypoint_sha256=args.entrypoint_sha256)
+                           investigation_id=args.investigation, entrypoint_sha256=args.entrypoint_sha256,
+                           section='observation' if args.observation else 'sources')
+        elif args.command == 'chat-export':
+            from . import telegram_export
+
+            if args.chat_step == 'chats':
+                result = telegram_export.catalogue(args.path, query=args.filter, offset=args.offset, limit=args.limit)
+            elif args.chat_step == 'inspect':
+                result = telegram_export.inspect(args.path, chat=args.chat, pages=args.page)
+            elif args.chat_step == 'import':
+                result = telegram_export.import_export(args.state_dir, args.investigation, args.revision, args.path,
+                                                       expected_sha256=args.expected_sha256, chat=args.chat, pages=args.page)
+            elif args.chat_step == 'search':
+                result = telegram_export.search(args.state_dir, args.investigation, args.revision, args.source_id,
+                                                args.query, offset=args.offset, limit=args.limit)
+            elif args.chat_step == 'message':
+                result = telegram_export.message_context(args.state_dir, args.investigation, args.revision, args.source_id,
+                                                         args.message_id, offset=args.offset, limit=args.limit)
+            else:
+                from .context_excerpt import prepare_chat
+
+                result = prepare_chat(args.state_dir, args.investigation, args.revision,
+                                      source_id=args.source_id, message_ids=args.message_ids)
         elif args.command == 'apdex':
             from .artifacts import import_apdex
             result=import_apdex(args.state_dir,args.measurements,args.target,inventory_only=args.inventory,
                                 operation=args.operation,start=args.start,end=args.end)
         elif args.command == 'artifact':
-            from .artifacts import load_artifact, artifact_evidence
+            from .artifacts import artifact_evidence, display_report, load_artifact
             result=(artifact_evidence(args.state_dir,args.artifact_id,args.source) if args.source
-                    else load_artifact(args.state_dir,args.artifact_id))
+                    else display_report(load_artifact(args.state_dir,args.artifact_id)))
             if not args.source and result['kind']=='knowledge_use':
                 from .knowledge_review import review_use
                 result=dict(result,knowledge_review=review_use(args.state_dir,args.artifact_id))
@@ -614,8 +703,9 @@ def main(argv=None):
                 auth=args.auth,executable=args.executable,docker_container=args.docker_container,client_variant=args.client_variant,
                 trust_server_certificate=args.trust_server_certificate),args.operation,window=dict(start=args.start,end=args.end) if args.start else None)
         elif args.command=='client-endpoint':
-            from .client_endpoint import inspect_endpoint
-            result=inspect_endpoint(args.port)
+            from .client_endpoint import describe_endpoint
+            details=describe_endpoint(args.port)
+            result=details if args.details else details['endpoint']
         elif args.command=='client-import':
             from .client_episode import import_episode
             result=import_episode(args.state_dir,args.path)

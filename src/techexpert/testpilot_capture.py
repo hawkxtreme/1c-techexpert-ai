@@ -8,21 +8,20 @@ import re
 
 from . import operation_state
 from .artifacts import save_artifact
-from .client_endpoint import BUILD,inspect_endpoint
-from .client_episode import MAX_TRACE_BYTES,TESTPILOT_VERSION,decode,summarize
+from .client_endpoint import BUILD,SUPPORTED_BUILDS,inspect_endpoint
+from .client_episode import MAX_TRACE_BYTES,TESTPILOT_VERSION,decode,empty_form_observation,summarize
 from .inputs import InputError
 from .processes import CommandStopped,run_bounded
+from .testpilot_navigation import action_label,normalize as normalize_navigation
 
 
-_LOCAL_LIST=re.compile(r'e1cib/list/(?:Документ|Справочник|РегистрСведений|Document|Catalog|InformationRegister)\.[^\W\d]\w{0,99}')
-_FORM_COMPONENT=re.compile(r'[^\W\d]\w{0,99}')
 _SYSTEM_ENV={'SYSTEMROOT','WINDIR','PATH','COMSPEC','PATHEXT','APPDATA','LOCALAPPDATA',
              'USERPROFILE','USERNAME','COMPUTERNAME','TEMP','TMP'}
 
 
 def normalize(value):
     if type(value) is not dict or not {'endpoint','python'}<=set(value)<={
-            'endpoint','python','database_mode','navigation'}:
+            'endpoint','python','database_mode','platform_build','navigation','form_inventory'}:
         raise InputError('explicit Testpilot environment and endpoint required')
     endpoint=value['endpoint']
     if type(endpoint) is not dict or set(endpoint)!={'port','pid','lifetime'}:
@@ -44,17 +43,16 @@ def normalize(value):
     if mode not in ('file','server','unknown'):
         raise InputError('unsupported reported client database mode')
     result=dict(endpoint=dict(endpoint),python=str(path),database_mode=mode)
+    if 'platform_build' in value:
+        if value['platform_build'] not in SUPPORTED_BUILDS:
+            raise InputError('supported Windows thin TestClient build required')
+        result['platform_build']=value['platform_build']
     if 'navigation' in value:
-        navigation=value['navigation']
-        if type(navigation) is not dict or set(navigation)!={'link','ready_form'}:
-            raise InputError('exact list link and ready form required')
-        link=navigation['link'];form=navigation['ready_form']
-        if type(link) is not str or not _LOCAL_LIST.fullmatch(link) or type(form) is not str:
-            raise InputError('only a single local infobase list link can be used here')
-        prefix=link.removeprefix('e1cib/list/')+'.'
-        if not form.startswith(prefix) or not _FORM_COMPONENT.fullmatch(form[len(prefix):]):
-            raise InputError('ready form must be an exact form of the selected metadata object')
-        result['navigation']=dict(navigation)
+        result['navigation']=normalize_navigation(value['navigation'])
+    if 'form_inventory' in value:
+        if value['form_inventory'] is not True:
+            raise InputError('form_inventory must be explicitly enabled')
+        result['form_inventory']=True
     return result
 
 
@@ -76,19 +74,26 @@ def _matched_frame(data,*,completed,settings):
     if stages not in ([],['pending'],['result'],['pending','result']):
         raise InputError('invalid Testpilot worker stage sequence')
     navigation=settings.get('navigation')
+    current_row=navigation.get('current_row') if navigation else None
+    build=settings.get('platform_build',BUILD)
     accepted={}
     previous=None
     for frame in frames:
         summary=summarize(frame['episode'],basis='approved_live_capture')
+        forms=summary.get('form_observation')
+        if (bool(forms)!=settings.get('form_inventory',False)
+            or forms and (forms['selection'] or forms['baseline']['settings_sha256'] is not None)):
+            raise InputError('Testpilot form observation does not match the live settings')
         session=summary['session']
         if (summary['origin']!='testpilot' or session and
-            (not session['id'] or session['client_type']!='thin' or session['platform_build']!=BUILD
+            (not session['id'] or session['client_type']!='thin' or session['platform_build']!=build
              or session['database_mode']!=settings['database_mode'])):
             raise InputError('Testpilot observation session does not match selection')
         stage=frame['stage']
         action=summary['action']
         if action and (not navigation or not session or not summary['before']
-                       or action['label']!=navigation['link'] or action['ready_criterion']!=navigation['ready_form']):
+                       or action['label']!=action_label(navigation) or action['ready_criterion']!=navigation['ready_form']
+                       or current_row and summary['before']['form_name']!=current_row['list_form']):
             raise InputError('Testpilot observation action does not match approval')
         if stage=='pending':
             if not action or action['status']!='outcome_unknown' or summary['after']:
@@ -96,6 +101,7 @@ def _matched_frame(data,*,completed,settings):
             previous=summary
         elif bool(action)!=bool(previous) or previous and (
             previous['session']!=session or previous['before']!=summary['before']
+            or previous.get('form_observation')!=forms
             or previous['timestamps']['started_at']!=summary['timestamps']['started_at']
             or previous['action']['started_at']!=action['started_at']):
             raise InputError('Testpilot action or session changed between frames')
@@ -105,14 +111,16 @@ def _matched_frame(data,*,completed,settings):
 
 def _capture(request,should_stop):
     endpoint=request['endpoint']
+    build=request.get('platform_build',BUILD)
     try:
-        if inspect_endpoint(endpoint['port'])!=endpoint:
+        if inspect_endpoint(endpoint['port'],platform_build=build)!=endpoint:
             raise InputError('selected TestClient process changed')
     except (OSError,ValueError):
         return None,'endpoint_unavailable_or_changed',False,False
     script=str(Path(__file__).with_name('testpilot_worker.py'))
     env={k:v for k,v in os.environ.items() if k.upper() in _SYSTEM_ENV}
-    env.update(TC1C_LOGGING='false',TC1C_SCREENSHOTS='false',TC1C_CODE_EXECUTION='false',TC1C_QUERY_EXECUTION='false')
+    env.update(TC1C_LOGGING='false',TC1C_SCREENSHOTS='false',TC1C_CODE_EXECUTION='false',TC1C_QUERY_EXECUTION='false',
+               TC1C_FORM_DETAILS='false',TC1C_FUNCTIONS='false',TC1C_METADATA='false')
     options={k:v for k,v in request.items() if k!='python'}
     cancelled=False
     try:
@@ -130,7 +138,7 @@ def _capture(request,should_stop):
     except ValueError:
         return None,'driver_capture_unverified',True,False
     try:
-        if inspect_endpoint(endpoint['port'])!=endpoint:
+        if inspect_endpoint(endpoint['port'],platform_build=build)!=endpoint:
             raise InputError('endpoint changed after Testpilot capture')
         packet=_matched_frame(data,completed=code==0,settings=request)
     except (OSError,ValueError,RecursionError):
@@ -140,9 +148,16 @@ def _capture(request,should_stop):
     return packet,reason,True,cancelled
 
 
-def observe(state_dir,*,endpoint,python,database_mode='unknown',navigation=None,should_stop=None,lock_state=None):
-    request=normalize(dict(endpoint=endpoint,python=python,database_mode=database_mode,
-                           **({'navigation':navigation} if navigation is not None else {})))
+def observe(state_dir,*,endpoint,python,database_mode='unknown',platform_build=None,navigation=None,form_inventory=None,
+            should_stop=None,lock_state=None):
+    settings=dict(endpoint=endpoint,python=python,database_mode=database_mode)
+    if platform_build is not None:
+        settings['platform_build']=platform_build
+    if navigation is not None:
+        settings['navigation']=navigation
+    if form_inventory is not None:
+        settings['form_inventory']=form_inventory
+    request=normalize(settings)
     start=_now()
     with ExitStack() as lock:
         try:
@@ -155,6 +170,8 @@ def observe(state_dir,*,endpoint,python,database_mode='unknown',navigation=None,
     if packet is None:
         packet=dict(schema_version=1,origin='testpilot',driver_version=TESTPILOT_VERSION,started_at=start,finished_at=_now(),
                     session=None,before=None,after=None,action=None,issues=[reason or 'worker_result_missing'])
+        if request.get('form_inventory'):
+            packet.update(schema_version=2,form_observation=empty_form_observation(start))
     elif reason and reason not in packet['issues']:
         packet=dict(packet,issues=[*packet['issues'][:15],reason])
     result=summarize(packet,basis='approved_live_capture')

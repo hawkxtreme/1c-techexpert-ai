@@ -1,6 +1,8 @@
 """Read-only RAC catalogue. Current observations never reconstruct past identity."""
 from datetime import datetime, timezone
+import os
 import re
+from time import monotonic
 
 from .artifacts import save_artifact
 from .inputs import InputError
@@ -9,7 +11,14 @@ from .processes import run_bounded,CommandStopped
 CATALOGUE={'clusters':['cluster','list'], 'infobases':['infobase','summary','list'],
            'sessions':['session','list'], 'connections':['connection','list'],
            'processes':['process','list'], 'servers':['server','list'], 'infobase_info':['infobase','info']}
+INFOBASE_LIST_OPERATIONS = ('sessions', 'connections')
 UUID=re.compile(r'[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}')
+_WINDOWS_OEM_ENCODING = 'oem' if os.name == 'nt' else None
+_VERSION_BANNER = re.compile(rb'(?:\xef\xbb\xbf)?([0-9]{1,3}(?:\.[0-9]{1,6}){3})')
+
+
+class InfobaseAccessDenied(InputError):
+    """RAC explicitly rejected the selected infobase property read."""
 
 
 def parse_rows(text):
@@ -49,7 +58,8 @@ class RacClient:
             raise InputError('invalid Docker container')
         self.endpoint=endpoint
         self.scope=dict(endpoint=endpoint,transport='docker_exec' if docker_container else 'local_process',
-            docker_container=docker_container,client_executable='/opt/1cv8/current/rac' if docker_container else str(executable),client_version=None)
+            docker_container=docker_container,client_executable='/opt/1cv8/current/rac' if docker_container else str(executable),
+            client_version=None,client_version_status='not_checked',client_version_source=None)
         self.prefix=(['docker','exec',docker_container,'timeout','--kill-after=2','18','/opt/1cv8/current/rac']
                      if docker_container else [str(executable)])
 
@@ -60,18 +70,61 @@ class RacClient:
             if not isinstance(cluster,str) or not UUID.fullmatch(cluster):raise InputError('cluster UUID required')
             args+=['--cluster='+cluster]
         elif cluster is not None:raise InputError('clusters operation does not accept cluster selection')
-        if operation=='infobase_info':
-            if not isinstance(infobase,str) or not UUID.fullmatch(infobase):raise InputError('infobase UUID required')
-            args+=['--infobase='+infobase]
-        elif infobase is not None:raise InputError('infobase selection is only applicable to infobase_info')
+        if infobase is not None or operation == 'infobase_info':
+            if operation != 'infobase_info' and operation not in INFOBASE_LIST_OPERATIONS:
+                raise InputError('infobase selection requires infobase_info, sessions or connections')
+            if not isinstance(infobase, str) or not UUID.fullmatch(infobase):
+                raise InputError('infobase UUID required')
+            args += ['--infobase=' + infobase]
         return args+[self.endpoint]
+
+    def _record_version(self, *, timeout, should_stop):
+        if self.scope['client_version_status'] != 'not_checked':
+            return
+        self.scope.update(client_version_status='unavailable', client_version_source='rac --version')
+        try:
+            code, raw, _ = run_bounded(self.prefix + ['--version'], timeout=min(3, timeout),
+                                       max_bytes=1024, should_stop=should_stop)
+        except CommandStopped as exc:
+            if exc.reason == 'cancelled' or (exc.reason == 'timeout' and should_stop and should_stop()):
+                raise CommandStopped(exc.reason, returncode=exc.returncode, process_started=exc.process_started) from None
+            return
+        if code == 0 and (version := _VERSION_BANNER.fullmatch(raw.strip())):
+            self.scope.update(client_version=version[1].decode('ascii'), client_version_status='observed')
 
     def execute(self,operation,cluster=None,*,infobase=None,should_stop=None,timeout_seconds=23):
         if type(timeout_seconds) not in (int,float) or not 0<timeout_seconds<=23:raise InputError('invalid RAC command time limit')
-        code,raw,_stderr=run_bounded(self.command(operation,cluster=cluster,infobase=infobase),timeout=timeout_seconds,should_stop=should_stop)
-        if code:raise InputError('RAC observation failed; check endpoint, tool version and read permissions')
-        try:return raw.decode('utf-8-sig')
-        except UnicodeError as exc:raise InputError('RAC output is not UTF-8; use a supported locale/profile') from exc
+        command = self.command(operation, cluster=cluster, infobase=infobase)
+        deadline = monotonic() + timeout_seconds
+        self._record_version(timeout=timeout_seconds, should_stop=should_stop)
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise CommandStopped('timeout')
+        code, raw, stderr = run_bounded(command, timeout=remaining, should_stop=should_stop)
+        if code:
+            if operation == 'infobase_info':
+                try:
+                    error_text = self._decode_output(stderr)
+                except InputError:
+                    error_text = ''
+                if error_text.lstrip().startswith('Недостаточно прав пользователя на информационную базу'):
+                    raise InfobaseAccessDenied('RAC отклонил чтение свойств ИБ из-за недостаточных прав. '
+                                               'Для запроса нужна учётная запись администратора ИБ.')
+            raise InputError('RAC observation failed; check endpoint, tool version and read permissions')
+        return self._decode_output(raw)
+
+    def _decode_output(self, raw):
+        try:
+            return raw.decode('utf-8-sig')
+        except UnicodeDecodeError as error:
+            if not _WINDOWS_OEM_ENCODING or self.scope['transport'] != 'local_process':
+                raise InputError('RAC output is not UTF-8; use a supported locale/profile') from error
+
+        # A local Windows RAC process without a console can emit text in the OEM code page.
+        try:
+            return raw.decode(_WINDOWS_OEM_ENCODING)
+        except UnicodeDecodeError as error:
+            raise InputError('RAC output is neither UTF-8 nor Windows OEM text') from error
 
 
 def collect_rac(state_dir,client,operation,*,cluster=None,infobase=None,should_stop=None):
@@ -82,21 +135,31 @@ def collect_rac(state_dir,client,operation,*,cluster=None,infobase=None,should_s
     try:
         text=(client.execute(operation,cluster=cluster,should_stop=should_stop,**selection) if should_stop is not None
             else client.execute(operation,cluster=cluster,**selection))
-        rows=parse_rows(text)
-        if operation=='infobase_info':
-            rows,text=project_infobase_info(text,infobase)
+        if operation == 'infobase_info':
+            rows, text = project_infobase_info(text, infobase)
+        else:
+            rows = parse_rows(text)
+            if infobase is not None and any(row.get('infobase', '').lower() != infobase.lower() for row in rows):
+                raise InputError('RAC returned rows without the selected infobase identity')
         sources=[('rac-'+operation+'.txt',text.encode('utf-8'))]
     except CommandStopped as exc:
         status='cancelled' if exc.reason=='cancelled' else 'unavailable';reason='command_'+exc.reason;rows=None
-        sources=[('rac-partial.txt',b'RAC infobase metadata command stopped before a complete selected observation.' if operation=='infobase_info' else exc.stdout)]
+        partial = (b'RAC command stopped before a complete selected infobase observation.'
+                   if infobase is not None else exc.stdout)
+        sources = [('rac-partial.txt', partial)]
+    except InfobaseAccessDenied:
+        status, reason, rows = 'unavailable', 'infobase_admin_required', None
+        sources = [('rac-access-denied.txt', b'The selected infobase property read requires infobase administrator access.')]
     except (OSError,ValueError,UnicodeError):
         status='unavailable';reason='connection_tool_permission_or_format_error';rows=None
         sources=[('rac-unavailable.txt',b'RAC observation unavailable; no complete rows were established.')]
+    projection = {'evidence_projection': 'selected_infobase_metadata_fields' if operation == 'infobase_info'
+                  else 'selected_infobase_rows'} if infobase is not None else {}
     return save_artifact(state_dir,'rac',dict(operation=operation,**client.scope,cluster=cluster,**selection),
         sources,
         dict(operation=operation,endpoint=client.endpoint,connection_scope=client.scope,cluster=cluster,rows=rows,status=status,reason=reason,
              started_at=started,finished_at=datetime.now(timezone.utc).isoformat(),
              temporal_scope='current_snapshot_only',historical_identity_established=False,
-             **(dict(infobase=infobase,evidence_projection='selected_infobase_metadata_fields') if infobase is not None else {}),
+             **selection, **projection,
              limitations=['Snapshot time is the capture interval, not a historical incident window.',
                           'RAC access does not grant SQL, OS or filesystem access.']))

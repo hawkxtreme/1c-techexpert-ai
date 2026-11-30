@@ -21,7 +21,8 @@ def run(folder,*,guard,on_started,timeout,memory_bytes):
     argv=controller_argv(folder,memory_bytes)
     if os.name=='nt':
         from .windows_native import run as native_run
-        return native_run(argv,cwd=folder,guard=guard,on_started=on_started,timeout=timeout,memory_bytes=memory_bytes)
+        return native_run(argv,cwd=folder,guard=guard,on_started=on_started,timeout=timeout,
+                          memory_bytes=memory_bytes,fallback_cwd=Path(argv[0]).parent)
     started=time.monotonic();reason=error=None;tree_finished=False
     with (folder/'stdout.bin').open('xb') as output,(folder/'stderr.bin').open('xb') as diagnostics:
         process=subprocess.Popen(argv,cwd=ROOT,stdin=subprocess.DEVNULL,stdout=output,stderr=diagnostics,start_new_session=True)

@@ -1,0 +1,151 @@
+"""Prepare an observation plan in a saved investigation without starting a collector."""
+
+from datetime import datetime
+import math
+import re
+
+from .inputs import InputError
+
+
+READER_CAPABILITY = 3
+MAX_OBSERVATION_SECONDS = 7 * 86400
+MAX_STORAGE_BYTES = 64 * 1024**2
+MAX_RUNS = 32
+SUPPORTED_SOURCES = ('tj', 'jr', 'os', 'client', 'apdex')
+_BUDGET = {'max_runs', 'max_seconds', 'min_gap_seconds'}
+_MEASUREMENT = {'start_condition', 'end_condition', 'target_seconds', 'target_reason', 'target_score', 'methodology_revision'}
+_FIELDS = {'operation', 'window_start', 'window_end', 'sources', 'responsible', 'verification',
+           'max_bytes', 'collection_budget', 'measurement'}
+_SECRET = re.compile(r'(?:pwd|password|token|secret|authorization)\s*[=:]|://[^/]*@', re.I)
+
+
+def _text(value, limit=512):
+    if (type(value) is not str or not 1 <= len(value.strip()) <= limit
+        or any(ord(char) < 32 for char in value) or _SECRET.search(value)):
+        raise InputError('Укажите обычный текст настройки без учётных данных.')
+    return value.strip()
+
+
+def _integer(value, minimum, maximum, message):
+    if type(value) is not int or not minimum <= value <= maximum:
+        raise InputError(message)
+    return value
+
+
+def _date(value):
+    value = _text(value, 80)
+    try:
+        date = datetime.fromisoformat(value)
+    except ValueError:
+        raise InputError('Укажите дату, время и смещение в формате ISO 8601.') from None
+    if date.utcoffset() is None or value.endswith('-00:00'):
+        raise InputError('Для границы окна укажите известное смещение UTC.')
+    return date
+
+
+def validate_plan_options(plan):
+    measurement = plan.get('measurement')
+    if 'measurement' in plan:
+        if (type(measurement) is not dict or set(measurement) - _MEASUREMENT
+            or not {'start_condition', 'end_condition'} <= measurement.keys()):
+            raise InputError('Укажите границы измерения выбранной операции.')
+        for key in ('start_condition', 'end_condition'):
+            _text(measurement[key])
+        if ('target_seconds' in measurement) != ('target_reason' in measurement):
+            raise InputError('Для цели APDEX укажите одновременно порог в секундах и его обоснование.')
+        if 'target_seconds' in measurement:
+            target = measurement['target_seconds']
+            if type(target) not in (float, int) or not 0 < target <= 31536000 or not math.isfinite(target):
+                raise InputError('Укажите положительное целевое время APDEX в секундах.')
+            _text(measurement['target_reason'])
+        if 'target_score' in measurement:
+            score = measurement['target_score']
+            if ('target_seconds' not in measurement or type(score) not in (float, int)
+                or not 0 <= score <= 1 or not math.isfinite(score)):
+                raise InputError('Для цели APDEX укажите долю от 0 до 1 и согласованный порог времени.')
+        if 'methodology_revision' in measurement:
+            _text(measurement['methodology_revision'], 256)
+    budget = plan.get('collection_budget')
+    if 'collection_budget' in plan:
+        if type(budget) is not dict or set(budget) != _BUDGET:
+            raise InputError('Укажите число запусков, общее время и минимальную паузу.')
+        _integer(budget['max_runs'], 1, MAX_RUNS, 'Допускается от 1 до 32 запусков.')
+        _integer(budget['max_seconds'], 1, MAX_OBSERVATION_SECONDS, 'Укажите общее время сбора в секундах.')
+        _integer(budget['min_gap_seconds'], 0, 86400, 'Пауза между запусками должна быть от 0 до 86400 секунд.')
+        if budget['max_seconds'] > plan['duration_seconds']:
+            raise InputError('Суммарное время работы сборщика должно укладываться в окно наблюдения.')
+
+
+def _sources(doc):
+    from .profile_resources import effective_profile
+
+    graph = doc['profile_snapshot']
+    if graph is None:
+        return []
+    scoped = effective_profile(graph)
+    names = {row['id']: row['name'] for row in scoped['bases']}
+    selected = []
+    for row in scoped['sources']:
+        if row['type'] not in SUPPORTED_SOURCES:
+            continue
+        entry = dict(id=row['id'], type=row['type'], base_names=[names[key] for key in row['base_ids']])
+        if row['type'] == 'os':
+            entry['collector'] = {key: row['settings'][key] for key in
+                                  ('transport', 'role', 'duration_seconds', 'interval_seconds', 'max_bytes')}
+        selected.append(entry)
+    return selected
+
+
+def _read_only(state, doc):
+    from .os_observation import read_ledger
+
+    current = doc['observation_plan']
+    return bool(current and (current['status'] != 'proposed' or current.get('collection_state') not in
+                             (None, 'unknown', 'not_started'))) or read_ledger(state, doc['investigation_id']) is not None
+
+
+def view(state, doc):
+    selected = _sources(doc)
+    return dict(plan=doc['observation_plan'], sources=selected, operation=doc['episode'].get('operation'),
+                can_save=bool(selected) and not _read_only(state, doc),
+                profile_revision=doc['profile_snapshot']['revision'] if doc['profile_snapshot'] else None)
+
+
+def prepare(doc, value):
+    if type(value) is not dict or set(value) != _FIELDS:
+        raise InputError('Укажите параметры окна, выбранные источники, цель и пределы наблюдения.')
+    scoped = {row['id']: row for row in _sources(doc)}
+    ids = value['sources']
+    if (type(ids) is not list or not 1 <= len(ids) <= 100
+        or any(type(key) is not str or key not in scoped for key in ids) or len(ids) != len(set(ids))):
+        raise InputError('Выберите источники, сохранённые в профиле этого расследования.')
+    begin, finish = _date(value['window_start']), _date(value['window_end'])
+    duration = (finish - begin).total_seconds()
+    if not 0 < duration <= MAX_OBSERVATION_SECONDS:
+        raise InputError('Конец должен следовать за началом. Окно ограничено семью сутками.')
+    plan = dict(
+        operations=[_text(value['operation'])], sources=ids, metrics=[],
+        duration_seconds=duration, max_bytes=_integer(value['max_bytes'], 16384, MAX_STORAGE_BYTES,
+                                                      'Укажите общий предел от 16 КиБ до 64 МиБ.'),
+        responsible=_text(value['responsible']), verification=_text(value['verification']),
+        rollback='Завершить только сбор, начатый для этого плана. Вернуть настройки по согласованному плану отката.',
+        status='proposed', collection_state='not_started', start=begin.isoformat(), end=finish.isoformat(),
+        measurement=value['measurement'], collection_budget=value['collection_budget'],
+    )
+    validate_plan_options(plan)
+    return plan
+
+
+def save(state, identifier, value, *, expected_revision, expected_profile):
+    from . import investigations, profiles
+    from .investigation_retention import writer
+
+    with writer(state, identifier):
+        doc = investigations.read_for_display(state, identifier)
+        if type(expected_revision) is not int or doc['revision'] != expected_revision:
+            raise profiles.ProfileRevisionConflict('Обновите ревизию расследования перед сохранением плана.')
+        profiles.require_profile_revision(doc['profile_snapshot'], expected_profile)
+        if _read_only(state, doc):
+            raise InputError('Действующий план доступен для просмотра. Сначала сверите состояние сбора в текущем чате.')
+        plan = prepare(doc, value)
+        return investigations._revise(state, identifier, {'observation_plan': plan}, expected_revision=expected_revision)

@@ -285,7 +285,8 @@ class UpdateTests(unittest.TestCase):
         root.mkdir()
         dest=root/'sample.py'
         dest.write_bytes(data)
-        cache=Path(py_compile.compile(str(dest),doraise=True))
+        with patch('sys.pycache_prefix', None):
+            cache = Path(py_compile.compile(str(dest), doraise=True))
         updates._verify_tree(root,expected,installed=True)
         payload=bytearray(cache.read_bytes())
         payload[-1] ^= 1
@@ -303,6 +304,21 @@ class UpdateTests(unittest.TestCase):
         with self.assertRaisesRegex(InputError, 'input changed'):
             updates._verify_tree(root, expected, installed=True, observe_python_cache=True)
 
+    def test_managed_installation_requires_an_exact_verified_codex_version(self):
+        from src.techexpert import update_codex
+
+        binary = self.root / 'test-codex'
+        binary.write_bytes(b'')
+        for version in ('codex-cli 0.164.0', 'codex-cli 0.171.0-alpha.13.2', 'codex-cli 0.171.0'):
+            with self.subTest(version=version), patch.object(update_codex.shutil, 'which', return_value=str(binary)), \
+                    patch.object(update_codex, 'run_bounded', return_value=(0, version.encode(), b'')):
+                if version == 'codex-cli 0.171.0':
+                    with self.assertRaisesRegex(InputError, 'local activation profile requires'):
+                        update_codex._command(self.root)
+                else:
+                    _, observed = update_codex._command(self.root)
+                    self.assertEqual(observed, version)
+
     def test_codex_install_preserves_reviewed_legacy_cache_before_replacing_it(self):
         from src.techexpert import operation_state as fs, update_codex, updates
 
@@ -311,7 +327,8 @@ class UpdateTests(unittest.TestCase):
         profile = self.root/'codex-profile'
         installed = profile/'plugins/cache'/updates.MARKETPLACE/'1c-techexpert-ai'/stage['version']
         shutil.copytree(stage['bundle_root'], installed)
-        cached = Path(py_compile.compile(str(installed/'techexpert.py'), doraise=True))
+        with patch('sys.pycache_prefix', None):
+            cached = Path(py_compile.compile(str(installed/'techexpert.py'), doraise=True))
         # Unrecognized payloads at known cache paths must be retained as data.
         raw = bytearray(cached.read_bytes())
         raw[-1] ^= 1
@@ -327,10 +344,11 @@ class UpdateTests(unittest.TestCase):
         self.assertFalse(journal.exists())
 
         cached.write_bytes(raw+b'changed')
-        with patch.object(update_codex, '_command') as command:
+        unused_command = unittest.mock.Mock()
+        with patch.object(update_codex, '_command', return_value=(unused_command, 'codex-cli 0.164.0')):
             with self.assertRaisesRegex(InputError, 'cache changed since review'):
                 update_codex.install(self.state, preview['plan'], expected_sha256=preview['plan_sha256'])
-            command.return_value.assert_not_called()
+            unused_command.assert_not_called()
         self.assertFalse(journal.exists())
 
         cached.write_bytes(raw)
@@ -354,7 +372,7 @@ class UpdateTests(unittest.TestCase):
             raise AssertionError(args)
 
         interrupted = plan()
-        with patch.object(update_codex, '_command', return_value=command), \
+        with patch.object(update_codex, '_command', return_value=(command, 'codex-cli 0.164.0')), \
              patch.object(update_codex, '_save_python_cache', side_effect=OSError('interrupted copy')):
             with self.assertRaisesRegex(OSError, 'interrupted copy'):
                 update_codex.install(self.state, interrupted['plan'], expected_sha256=interrupted['plan_sha256'])
@@ -363,7 +381,7 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(cached.read_bytes(), raw)
         self.assertIsNone(updates.selected(self.state)['release_id'])
 
-        with patch.object(update_codex, '_command', return_value=command):
+        with patch.object(update_codex, '_command', return_value=(command, 'codex-cli 0.164.0')):
             result = update_codex.install(self.state, preview['plan'], expected_sha256=preview['plan_sha256'])
             self.assertTrue(result['installation_verified'])
             self.assertEqual(Path(result['retained_python_cache']['manifest_path']), saved/'manifest.json')
@@ -403,11 +421,12 @@ class UpdateTests(unittest.TestCase):
                 raise CommandStopped('timeout',process_started=True)
             raise AssertionError(args)
 
-        with patch.object(update_codex,'_command',return_value=command):
+        with patch.object(update_codex,'_command',return_value=(command, 'codex-cli 0.171.0-alpha.13.2')):
             with self.assertRaises(CommandStopped):
                 update_codex.install(self.state,probe['plan'],expected_sha256=probe['plan_sha256'])
             result=update_codex.install(self.state,probe['plan'],expected_sha256=probe['plan_sha256'])
         self.assertTrue(result['installation_verified'] and result['replayed'])
+        self.assertEqual(result['codex_version'], 'codex-cli 0.171.0-alpha.13.2')
         self.assertEqual(sum(args[:2]==('plugin','add') for args in issued),1)
 
     def test_exact_codex_cache_requires_registration(self):
@@ -426,7 +445,7 @@ class UpdateTests(unittest.TestCase):
                 (profile/'config.toml').write_text('[plugins."'+updates.SELECTOR+'"]\nenabled = true\n',encoding='utf-8')
                 return dict(pluginId=updates.SELECTOR,version=stage['version'],installedPath=str(cache))
             raise AssertionError(args)
-        with patch.object(update_codex,'_command',return_value=command):
+        with patch.object(update_codex,'_command',return_value=(command, 'codex-cli 0.171.0-alpha.13.2')):
             result=update_codex.install(self.state,probe['plan'],expected_sha256=probe['plan_sha256'])
             self.assertTrue(result['installation_verified'])
             self.assertEqual(sum(args[:2]==('plugin','add') for args in issued),1)

@@ -10,9 +10,48 @@
 
 Если готовых XML/BSL нет, [помощник выгрузки](source-export.md) задаёт `source-export-plan`, отдельно выбранный `source-export`, проверку `source-export-status` и сохранение готового пути через `profile-save --expected-revision`. Сохранение профиля остаётся настройкой и не запускает native-операции.
 
+В `init --cli` меню и результаты проверок идут в stderr. В stdout возвращается JSON с ревизиями и идентификаторами материалов. При `saved_unbound` сохранённую ревизию профиля можно привязать после проверки текущей ревизии расследования. Если импорт сохранился и связь с расследованием требует обновления, используй `context-attach RUN_ID --revision N` после проверки актуального контекста.
+
+## Локальный экспорт одного чата Telegram
+
+`chat-export inspect RESULT.json` проверяет UTF-8 JSON экспорта одного чата Telegram Desktop. В предпросмотре указаны SHA-256, наблюдаемый период UTC, число записей, недоступные ответы и отметки об отсутствующих вложениях. Покрытие всей истории остаётся неизвестным. [Экспорт Telegram Desktop](https://telegram.org/blog/export-and-more) · [Схема экспортёра](https://github.com/telegramdesktop/tdesktop/blob/0e79d7a47c3e1876576e62d760d53e1f3f14c2dc/Telegram/SourceFiles/export/output/export_output_json.cpp)
+
+~~~text
+python techexpert.py chat-export inspect RESULT.json
+python techexpert.py chat-export import RESULT.json --investigation ID --revision N --expected-sha256 HASH
+python techexpert.py chat-export search SOURCE_ID "сброс очереди" --investigation ID --revision N
+python techexpert.py chat-export message SOURCE_ID 42 --investigation ID --revision N
+python techexpert.py chat-export prepare-excerpt SOURCE_ID 38 42 49 --investigation ID --revision N
+~~~
+
+В общей выгрузке Telegram Desktop сначала найдите нужный чат. `--filter` применяет название или тип локально. В каталог попадают только тип, число сообщений и номер выбора `chats:N` или `left_chats:N`.
+
+~~~text
+python techexpert.py chat-export chats RESULT.json --filter "закупки"
+python techexpert.py chat-export inspect RESULT.json --chat chats:2
+python techexpert.py chat-export import RESULT.json --chat chats:2 --investigation ID --revision N --expected-sha256 EXPORT_HASH
+~~~
+
+`EXPORT_HASH` берётся из поля `sha256` каталога или `source_export.sha256` предпросмотра выбранного чата. Это хеш исходного файла. После импорта сохраняются исходные байты выбранного чата, его отдельный хеш, указатель `source_export.json_pointer` и диапазон байтов. Общая выгрузка ограничена 64 МиБ и 20 000 чатами. Для выбранного чата действуют пределы 8 МиБ и 20 000 сообщений.
+
+`search` и `message` показывают координаты вида `/messages/41` в закреплённом снимке. У сообщений можно посмотреть ссылку на родителя и постранично пройти прямые ответы. Повторный импорт тех же байтов в ту же ревизию переиспользует новый сохранённый снимок, даже если файл перенесли. Ссылки на другие чаты и вложения остаются за областью чтения. `--revision` у этих команд указывает на ревизию, в которой импортирован снимок.
+
+Для проверки реплики вместе с вопросом и уточнением выберите до четырёх сообщений. `prepare-excerpt` сохраняет очищенный текст в локальном `preview_path` и выдаёт метаданные. Участники с известными ID получают устойчивые псевдонимы. Используйте существующую политику выдачи и [процедуру точного утверждения и отзыва выдержки](mcp.md#выдача-сохранённых-данных-модели). После привязки утверждённого артефакта читайте `reviewed-excerpt` из сохранённой ревизии. Советы из переписки остаются внешними гипотезами и проверяются по данным инцидента.
+
+Для HTML выберите `messages.html` или страницу `messagesN.html` нужного чата. Добавьте остальные выбранные страницы из того же каталога, повторяя `--page`.
+
+~~~text
+python techexpert.py chat-export inspect messages.html --page messages2.html
+python techexpert.py chat-export import messages.html --page messages2.html --expected-sha256 PAGES_HASH --investigation ID --revision N
+~~~
+
+`PAGES_HASH` берётся из поля `sha256` предпросмотра. Оно закрепляет состав, порядок и хеши выбранных страниц. Поддерживаются до 32 страниц, 8 МиБ и 20 000 записей. Снимок хранит выбранные байты и координаты сообщений внутри каждого файла. При отсутствии номера Telegram используйте `message_id` из поиска. Он действует в пределах закреплённого снимка.
+
+Предпросмотр показывает пропущенные страницы и наблюдаемый период по местному времени выгрузки. При открытии сообщения `reported_at` содержит указанное экспортёром время и смещение, если оно есть. Telegram Desktop добавляет стандартное смещение часового пояса. Фактическое смещение в момент события требует отдельного подтверждения. Ответы различают отсутствующую страницу, отсутствующее сообщение и связь с другой перепиской. Псевдоним HTML соответствует группе сообщений, которую объединил экспортёр. Формат поддерживает обычный текст и inline-разметку. Сложные блоки `rich_message` помечаются как неподдерживаемые. Скрипты и внешние ресурсы остаются за пределами разбора. [HTML-экспортёр](https://github.com/telegramdesktop/tdesktop/blob/0e79d7a47c3e1876576e62d760d53e1f3f14c2dc/Telegram/SourceFiles/export/output/export_output_html.cpp) · [Формат времени](https://github.com/telegramdesktop/tdesktop/blob/0e79d7a47c3e1876576e62d760d53e1f3f14c2dc/Telegram/SourceFiles/export/data/export_data_types.cpp)
+
 ## Ревизии расследования
 
-Для `templates`, `template`, `investigation-create`, `investigation-update`, `investigation` и продолжения после сообщения о повторении используйте [контракт состояния](investigation-state.md). Это дополнение к immutable `case_id`, `artifact_id` и `comparison_id`; оно не заменяет их сырые доказательства. `init --investigation ID` получает контекст из того же сохранённого расследования.
+Для `templates`, `template`, `investigation-create`, `investigation-update`, `investigation` и продолжения после сообщения о повторении используйте [контракт состояния](investigation-state.md). Это дополнение к immutable `case_id`, `artifact_id` и `comparison_id`; оно не заменяет их сырые доказательства. `init --cli --investigation ID` использует закреплённые настройки этого расследования. Выбранные готовые журналы сохраняются в его материалах.
 
 `investigation-materials ID [--revision N] [--category copies|reports|metadata|evidence]` показывает сохранённые файлы и связи до выбранной ревизии. Для страниц используйте `--offset` и `--limit`. Объём рассчитан по размерам перечисленных файлов. Целостность содержимого копий проверяют команды чтения свидетельств.
 
@@ -22,7 +61,7 @@
 
 ```text
 python techexpert.py doctor
-python techexpert.py init
+python techexpert.py init --cli
 python techexpert.py profile
 python techexpert.py demo
 python techexpert.py analyze "путь/manifest.json"
@@ -40,7 +79,8 @@ python techexpert.py template USR-my-check --revision 1
 python techexpert.py investigation-create "путь/request.json"
 python techexpert.py investigation INVESTIGATION_ID
 python techexpert.py investigation-update INVESTIGATION_ID "путь/patch.json" --expected-revision 1
-python techexpert.py init --investigation INVESTIGATION_ID
+python techexpert.py init --cli --investigation INVESTIGATION_ID
+python techexpert.py init --cli --resume DRAFT_ID
 python techexpert.py rac clusters --endpoint server:1545
 python techexpert.py rac infobases --endpoint server:1545 --cluster CLUSTER_UUID
 python techexpert.py postgresql capabilities --database DATABASE --host SERVER --user OBSERVER
@@ -135,7 +175,7 @@ python techexpert.py --state-dir "путь/к/частному-состояни�
 | `path` | Независимый путь к текстовому файлу поддержанного профиля; по умолчанию требуется стабильный вход |
 | `read_mode` | Необязательный `stable` (по умолчанию) либо `tj-prefix-v1` для явного префикса исходного локального ТЖ; недоступен членам input_plan/ZIP |
 | `format` | `"1c-tj-text-v1"` |
-| `platform_version` | `"8.3.27.1989"`; другие версии не входят в этот профиль |
+| `platform_version` | `"8.3.27.1989"` или `"8.3.27.2074"` для проверенного часового ТЖ Windows rphost с `placement: "folders"` и `timestamp_format: "minute"` |
 | `encoding` | `"utf-8"`; ошибочные байты не заменяются догадками о кодировке |
 | `placement` | `"folders"` либо `"plain"` |
 | `timestamp_format` | `"minute"` либо `"iso"`, явно по настоящему заголовку записи; не выводится из `placement` |

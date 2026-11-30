@@ -102,6 +102,24 @@ class ProfileSetupTests(unittest.TestCase):
         self.assertEqual(default['bases'][0]['mode_origin']['origin'], 'starter_connect_file')
         self.assertFalse((self.root / 'ib').exists())
 
+    def test_cli_checks_one_reviewed_local_source_without_saving(self):
+        journal = self.root / 'checked.log'
+        journal.write_bytes(b'2026-11-25T10:15:10.123456-0,CALL,1,Context=SelectedMember\n')
+        view = self.file_profile()
+        view['sources'][0]['path'] = str(journal)
+        preview = self.preview(self.cli('inspect')['selection'], {'view': view})
+        plan = self.root / 'reviewed-settings.json'
+        fs.write(plan, preview['plan'])
+        checks = ('check', plan, '--source', 'tj', '--expected-sha256')
+        rejected = self.cli(*checks, '0' * 64, expected_exit=2)
+        self.assertEqual(rejected['status'], 'error')
+        self.assertFalse((self.state / 'kernel-calls').exists())
+        result = self.cli(*checks, preview['plan_sha256'])
+        self.assertEqual(result['status'], 'header_seen')
+        self.assertFalse(result['saved'])
+        self.assertNotIn('SelectedMember', str(result))
+        self.assertIsNone(profiles.load_profile(self.state))
+
     def test_standalone_setup_rejects_tampered_preview_and_can_save_an_environment(self):
         selection = self.cli('inspect')['selection']
         self.assertIsNone(selection['investigation_id'])

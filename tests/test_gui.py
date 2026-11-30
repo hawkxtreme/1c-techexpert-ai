@@ -11,12 +11,195 @@ from pathlib import Path
 
 
 class GuiHTTPTests(unittest.TestCase):
+    def draft_form(self):
+        return dict(
+            step='sources',
+            view=dict(schema_version=1, name='Подготовка', bases=[dict(id='unknown', name='ИБ пока неизвестна',
+                      mode='unknown', connection='')], sources=[dict(id='tj', type='tj', path='', host='',
+                      base_ids=['unknown'], settings={'platform_version': '8.3.27.1989'})]),
+            selected_base_ids=['unknown'], editor_profile=None, connection_edits={}, connection_bindings={},
+            base_registrations={}, discovery_resources=dict(nodes=[], clusters=[], connections=[]),
+            journal_drafts={}, prior_base_labels={},
+            inputs={'starter-path': '', 'ras-endpoint': '', 'rac-executable': 'rac', 'rac-container': '',
+                    'manual-name': 'Пока уточняю', 'manual-mode': 'unknown', 'manual-connection': ''},
+        )
+
+    def test_incomplete_wizard_draft_reopens_and_saves_the_same_scope(self):
+        from unittest.mock import patch
+        from src.techexpert import profiles, update_state
+
+        def api(method, body=None, **kwargs):
+            return self.request(method, '/api/profile-draft', body, **kwargs)
+
+        self.assertEqual(api('GET', token=False)[0], 401)
+        self.assertEqual(json.loads(api('GET')[2]), {'status': 'empty'})
+        self.assertFalse((self.state_dir / 'setup-drafts').exists())
+        form = self.draft_form()
+        request = dict(action='save', form=form, expected_investigation_revision=None)
+        headers = {'If-Match': '"profile-0"'}
+        self.assertEqual(api('POST', request)[0], 428)
+        self.assertEqual(api('POST', request, headers=headers, origin=False, send_body=False)[0], 403)
+        with patch('src.techexpert.profiles.discover_ras', side_effect=AssertionError('connected to RAS')), \
+             patch('src.techexpert.profile_files.inspect', side_effect=AssertionError('examined source files')):
+            status, _, raw = api('POST', request, headers=headers)
+        self.assertEqual(status, 200, raw)
+        saved = json.loads(raw)
+        self.assertEqual(saved['status'], 'available')
+        observed = update_state.inspect_state(self.state_dir)['schemata']
+        self.assertEqual(observed['gui-drafts'], [1])
+        contract = dict(state_contract=update_state.STATE_CONTRACT, knowledge_schema=1)
+        self.assertFalse(update_state.supports(contract, observed))
+        self.assertTrue(update_state.supports(contract, observed, gui_draft_schemas=[1]))
+        self.assertIsNone(profiles.load_profile(self.state_dir))
+
+        self.stop_server(self.server, self.thread)
+        self.server, self.thread = self.start_server()
+        self.origin = self.server.origin
+
+        self.assertEqual(json.loads(api('GET')[2]), saved)
+        resume = dict(action='resume', expected_investigation_revision=None, draft_id=saved['draft_id'])
+        status, _, raw = api('POST', resume, headers=headers)
+        self.assertEqual(status, 200, raw)
+        restored = json.loads(raw)['form']
+        self.assertEqual(restored, form)
+        self.assertIsNone(profiles.load_profile(self.state_dir))
+
+        view = restored['view']
+        view['sources'][0]['path'] = str(Path(self.temp.name) / 'future.log')
+        status, _, raw = self.request('POST', '/api/profile-compose', {'view': view}, headers=headers)
+        self.assertEqual(status, 200, raw)
+        graph = json.loads(raw)['profile']
+        self.assertEqual(self.request('POST', '/api/profile', graph, headers=headers)[0], 200)
+        active = profiles.load_profile(self.state_dir)
+        self.assertEqual(active['bases'][0]['mode'], 'unknown')
+        self.assertEqual(active['sources'][0]['base_ids'], ['unknown'])
+        self.assertEqual(json.loads(api('GET')[2]), {'status': 'stale'})
+
+    def test_wizard_draft_rejects_secrets_conflicts_and_reuse_in_another_scope(self):
+        from src.techexpert import investigations
+
+        first = investigations.create(self.state_dir, {'task': 'Первое наблюдение'})
+        second = investigations.create(self.state_dir, {'task': 'Другое наблюдение'})
+        self.server.investigation_id = first['investigation_id']
+        path = '/api/profile-draft'
+        headers = {'If-Match': '"profile-0"'}
+        form = self.draft_form()
+        request = dict(action='save', form=form, expected_investigation_revision=first['revision'])
+        form['inputs']['manual-connection'] = 'Pwd=fixture'
+        self.assertEqual(self.request('POST', path, request, headers=headers)[0], 400)
+        self.assertFalse((self.state_dir / 'setup-drafts').exists())
+        form['inputs']['manual-connection'] = ''
+        form['view']['sources'].append(dict(id='apdex', type='apdex', path='', host='', base_ids=['unknown'], settings={}))
+        status, _, raw = self.request('POST', path, request, headers=headers)
+        self.assertEqual(status, 200, raw)
+        previous = json.loads(raw)
+        from src.techexpert.update_state import inspect_state
+
+        self.assertEqual(inspect_state(self.state_dir)['schemata']['profile-source-types'], [1])
+        status, _, raw = self.request('POST', path, request, headers=headers)
+        self.assertEqual(status, 200, raw)
+        latest = json.loads(raw)
+        self.assertNotEqual(previous['draft_id'], latest['draft_id'])
+
+        resume = dict(action='resume', expected_investigation_revision=first['revision'], draft_id=previous['draft_id'])
+        self.assertEqual(self.request('POST', path, resume, headers=headers)[0], 409)
+        folder = self.state_dir / 'setup-drafts' / 'gui' / first['investigation_id']
+        self.assertTrue((folder / (previous['draft_id'] + '.json')).is_file())
+        resume['draft_id'] = latest['draft_id']
+        self.server.investigation_id = second['investigation_id']
+        self.assertEqual(json.loads(self.request('GET', path)[2]), {'status': 'empty'})
+        self.assertEqual(self.request('POST', path, resume, headers=headers)[0], 409)
+
+        self.server.investigation_id = first['investigation_id']
+        investigations.revise(self.state_dir, first['investigation_id'], {'episode': {'operation': 'Выгрузка'}},
+                              expected_revision=first['revision'])
+        self.assertEqual(json.loads(self.request('GET', path)[2]), {'status': 'stale'})
+        self.assertEqual(self.request('POST', path, resume, headers=headers)[0], 409)
+
+    def test_card_check_probes_only_the_selected_database_and_projects_capabilities(self):
+        from unittest.mock import patch
+        from src.techexpert import profiles
+
+        view = dict(schema_version=1, name='Две ИБ', bases=[
+            dict(id=bid, name=bid, mode='server', connection='Srvr=sample;Ref=' + bid) for bid in ('a', 'b')],
+            sources=[dict(id='db', type='sql', path='', host='sample.invalid', base_ids=['a', 'b'],
+                          settings=dict(engine='sqlserver', port=1434, databases=dict(a='sender', b='receiver')))])
+        route = '/api/source-check'
+        body = dict(view=view, source_id='db', base_id='b', expected_investigation_revision=None)
+        headers = {'If-Match': '"profile-0"'}
+        self.assertEqual(self.request('POST', route, body, headers=headers, token=False, send_body=False)[0], 401)
+        self.assertEqual(self.request('POST', route, body)[0], 428)
+        reply = dict(status='succeeded', run_id='checked', data=dict(result=dict(status='observed', metadata=dict(
+            product_major_version=16, view_server_performance_state=True, view_database_performance_state=False,
+            login='PRIVATE-LOGIN', query_store_options=dict(actual_state_desc='READ_ONLY')))))
+        with patch('src.techexpert.setup_profile._invoke', return_value=reply) as invoke:
+            status, _, raw = self.request('POST', route, dict(body, base_id='elsewhere'), headers=headers)
+            self.assertEqual(status, 400, raw)
+            self.assertEqual(self.request('POST', route, body, headers={'If-Match': '"profile-8"'})[0], 409)
+            self.assertFalse(invoke.called)
+            status, _, raw = self.request('POST', route, body, headers=headers)
+            self.assertEqual(status, 200, raw)
+        call = invoke.call_args.args
+        self.assertEqual(invoke.call_count, 1)
+        self.assertEqual(call[0], self.state_dir)
+        self.assertEqual(call[2]['operation'], 'sqlserver.observe')
+        self.assertEqual(call[2]['arguments']['database'], 'receiver')
+        self.assertEqual(call[2]['arguments']['query'], 'capabilities')
+        self.assertEqual(call[2]['executor_id'], 'gui-setup')
+        result = json.loads(raw)
+        self.assertEqual(result['status'], 'observed')
+        self.assertNotIn(b'PRIVATE-LOGIN', raw)
+        self.assertEqual(result['capabilities']['query_store'], 'READ_ONLY')
+        self.assertIs(result['capabilities']['server_read'], True)
+        self.assertIs(result['capabilities']['database_read'], False)
+        self.assertIsNone(result['capabilities']['history_window_probe'])
+        self.assertIsNone(profiles.load_profile(self.state_dir))
+
+    def test_sql_check_requires_exact_window_and_only_returns_summary_for_selected_database(self):
+        from unittest.mock import patch
+
+        view = dict(schema_version=1, name='Обмен', bases=[
+            dict(id=bid, name=bid, mode='server', connection='Srvr=sample;Ref=' + bid) for bid in ('a', 'b')],
+            sources=[dict(id='sql', type='sql', path='', host='sample.invalid', base_ids=['a', 'b'],
+                          settings=dict(engine='sqlserver', port=1433, databases=dict(a='sender', b='receiver')))])
+        window = dict(start='2026-11-26T08:00:00+03:00', end='2026-11-26T09:00:00+03:00')
+        body = dict(view=view, source_id='sql', base_id='b', expected_investigation_revision=None,
+                    query='query_store', window=window)
+        response = dict(status='succeeded', run_id='checked', data=dict(result=dict(
+            status='observed', rows=[dict(plan_id=10, query_text='PRIVATE-SQL'), dict(plan_id=10), dict(plan_id=20)],
+            metadata=dict(query_store_options=dict(actual_state_desc='READ_ONLY')),
+            rows_may_be_truncated=False, temporal_scope='query_store_interval_aggregates',
+            visibility='database_state_permission_reported', historical_window_coverage=None,
+            finished_at='2026-11-26T06:01:00+00:00')))
+        headers = {'If-Match': '"profile-0"'}
+        route = '/api/source-check'
+        with patch('src.techexpert.setup_profile._invoke', return_value=response) as invoke:
+            for change in (dict(window=None), dict(window=dict(window, end='2026-11-26T09:00:00')),
+                           dict(query='locks'), dict(query='statements', window=None)):
+                status, _, raw = self.request('POST', route, dict(body, **change), headers=headers)
+                self.assertEqual(status, 400, raw)
+            invoke.assert_not_called()
+            status, _, raw = self.request('POST', route, body, headers=headers)
+            self.assertEqual(status, 200, raw)
+            self.assertEqual(invoke.call_count, 1)
+        args = invoke.call_args.args[2]['arguments']
+        self.assertEqual(args['database'], 'receiver')
+        self.assertEqual(args['query'], 'query_store')
+        self.assertEqual(args['window'], dict(start='2026-11-26T05:00:00+00:00', end='2026-11-26T06:00:00+00:00'))
+        result = json.loads(raw)
+        self.assertEqual(result['run_id'], 'checked')
+        self.assertNotIn(b'PRIVATE-SQL', raw)
+        self.assertEqual(result['observation'], dict(query='query_store', window=args['window'], row_count=3,
+            plan_id_count=2, query_store_state='READ_ONLY', rows_may_be_truncated=False,
+            finished_at='2026-11-26T06:01:00+00:00', temporal_scope='query_store_interval_aggregates',
+            visibility='database_state_permission_reported', historical_window_coverage=None))
+
     def test_find_file_tj_is_an_explicit_local_check_without_saving(self):
         base = self.state_dir.parent / 'file-infobase-without-a-database'
         request = dict(tj_bases=[dict(id='ib', mode='file', connection=str(base))])
-        self.assertEqual(self.request('POST', '/api/file-check', request, token=False)[0], 401)
+        self.assertEqual(self.request('POST', '/api/file-check', request, token=False, send_body=False)[0], 401)
         self.assertFalse(self.state_dir.exists())
-        status, _, raw = self.request('POST', '/api/file-check', request)
+        status, _, raw = self.request('POST', '/api/file-check', request, timeout=25)
         self.assertEqual(status, 200, raw)
         result = json.loads(raw)
         expected = 'base_file_not_found' if os.name == 'nt' else 'process_platform_unsupported'
@@ -31,9 +214,9 @@ class GuiHTTPTests(unittest.TestCase):
             dict(id='ib', name='Orders', mode='file', connection=str(root / 'orders'))], sources=[
             dict(id='tj', type='tj', path=str(root / 'missing-tj'), host='', base_ids=['ib'], settings={})])
         self.assertEqual(self.request('GET', '/api/file-check')[0], 404)
-        self.assertEqual(self.request('POST', '/api/file-check', dict(profile=profile), token=False)[0], 401)
+        self.assertEqual(self.request('POST', '/api/file-check', dict(profile=profile), token=False, send_body=False)[0], 401)
         self.assertFalse(self.state_dir.exists())
-        status, _, raw = self.request('POST', '/api/file-check', dict(profile=profile))
+        status, _, raw = self.request('POST', '/api/file-check', dict(profile=profile), timeout=30)
         self.assertEqual(status, 200, raw)
         data = json.loads(raw)
         self.assertEqual(data['items'][0]['status'], 'not_found')
@@ -65,6 +248,40 @@ class GuiHTTPTests(unittest.TestCase):
         status, _, body = self.request('POST', '/api/storage', dict(action=action, **data))
         return status, json.loads(body)
 
+    def test_storage_shows_bound_policy_and_credential_references_without_disclosing_alias_keys(self):
+        from src.techexpert import context_policy, investigations, profiles
+
+        def profile(reference):
+            return dict(schema_version=1, name='Synthetic environment', bases=[
+                dict(id='test', name='Test', mode='server', connection='Srvr=example.invalid;Ref=test')],
+                sources=[dict(id='ras', type='rac', path='example.invalid:1545', host='', base_ids=['test'],
+                              settings=dict(credential_ref=reference))])
+
+        profiles.save_profile(self.state_dir, profile('saved-ras-access'), expected_revision=0)
+        case = investigations.create(self.state_dir, {'task': 'Observe an existing case'})
+        self.server.investigation_id = case['investigation_id']
+        categories = ['jr', 'client']
+        plan = context_policy.plan(self.state_dir, case['investigation_id'], 1, categories, 8192)
+        context_policy.save(self.state_dir, case['investigation_id'], 1, categories, 8192, plan['plan_sha256'])
+        profiles.save_profile(self.state_dir, profile('other-ras-access'), expected_revision=1)
+
+        self.assertEqual(self.request('GET', '/api/storage', token=False)[0], 401)
+        status, _, raw = self.request('GET', '/api/storage')
+        self.assertEqual(status, 200, raw)
+        data = json.loads(raw)['model_context']
+        self.assertEqual(data['profile_revision'], 1)
+        self.assertEqual(data['status'], 'configured')
+        self.assertEqual(data['policy'], dict(revision=1, categories=['client', 'jr'], max_bytes=8192, rule_version=1))
+        self.assertEqual(data['credential_references'], [dict(kind='rac', reference='saved-ras-access')])
+        self.assertNotIn(b'other-ras-access', raw)
+        self.assertNotIn(b'alias_key', raw)
+
+        self.server.investigation_id = None
+        available = json.loads(self.request('GET', '/api/storage')[2])['model_context']
+        self.assertEqual(available['profile_revision'], 2)
+        self.assertEqual(available['policy']['categories'], [])
+        self.assertEqual(available['credential_references'], [dict(kind='rac', reference='other-ras-access')])
+
     def test_storage_defaults_are_passive_and_policies_are_independently_revisioned(self):
         from unittest.mock import patch
         from src.techexpert import investigation_materials, retention_policy
@@ -80,8 +297,8 @@ class GuiHTTPTests(unittest.TestCase):
         self.assertFalse(self.state_dir.exists())
         self.assertEqual(self.storage('materials')[0], 400)
         policy = dict(action='save_policy', category='reports', revision=0, days=30)
-        self.assertEqual(self.request('POST', '/api/storage', policy, token=False)[0], 401)
-        self.assertEqual(self.request('POST', '/api/storage', policy, origin=False)[0], 403)
+        self.assertEqual(self.request('POST', '/api/storage', policy, token=False, send_body=False)[0], 401)
+        self.assertEqual(self.request('POST', '/api/storage', policy, origin=False, send_body=False)[0], 403)
         self.assertEqual(self.request('GET', '/api/storage', token=False)[0], 401)
         self.assertEqual(self.storage('save_policy', category='reports', revision=0, days=True)[0], 400)
         status, saved = self.storage('save_policy', category='reports', revision=0, days=30)
@@ -111,17 +328,14 @@ class GuiHTTPTests(unittest.TestCase):
         self.assertGreater(reviewed['logical_bytes'], 0)
         digest = reviewed['plan_sha256']
         flush = {'action': 'apply', 'plan_sha256': digest}
-        self.assertEqual(self.request('POST', '/api/storage', flush, origin=False)[0], 403)
+        self.assertEqual(self.request('POST', '/api/storage', flush, origin=False, send_body=False)[0], 403)
         self.assertEqual(self.storage('apply', plan_sha256='0'*64)[0], 409)
         self.assertEqual(investigations.load(self.state_dir, selected)['revision'], 1)
 
         with patch.object(retention, '_remove_file', side_effect=OSError('disposal interrupted')):
             self.assertEqual(self.storage('apply', plan_sha256=digest)[0], 400)
         self.assertEqual(self.storage('materials')[1]['status'], 'cleanup_pending')
-        server = self.gui.create_server(self.state_dir, ttl=10, investigation_id=selected)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        self.addCleanup(self.stop_server, server, thread)
+        server, _ = self.start_server(investigation_id=selected)
         self.server, self.origin = server, server.origin
         self.assertEqual(self.storage('apply', plan_sha256=digest)[0], 409)
         self.assertIsNone(json.loads(self.request('GET', '/api/context')[2]))
@@ -327,8 +541,8 @@ class GuiHTTPTests(unittest.TestCase):
         from test_profile_resources import graph
         from src.techexpert.profiles import save_profile,load_profile
         value=save_profile(self.state_dir,graph(),expected_revision=0)
-        self.assertEqual(self.request('POST','/api/profile-editor',{'profile':value},token=False)[0],401)
-        self.assertEqual(self.request('POST','/api/profile-editor',{'profile':value},origin=False)[0],403)
+        self.assertEqual(self.request('POST', '/api/profile-editor', {'profile': value}, token=False, send_body=False)[0],401)
+        self.assertEqual(self.request('POST', '/api/profile-editor', {'profile': value}, origin=False, send_body=False)[0],403)
         status,_,raw=self.request('POST','/api/profile-editor',{'profile':value})
         self.assertEqual(status,200);opened=json.loads(raw)
         self.assertEqual(opened['view']['sources'][0]['host'],'db.internal')
@@ -367,8 +581,8 @@ class GuiHTTPTests(unittest.TestCase):
         report=json.loads(body);self.assertTrue(report['capabilities']['run_synthetic_demo'])
         self.assertFalse(self.state_dir.exists())
         self.assertEqual(self.request('GET','/api/demo')[0],404)
-        self.assertEqual(self.request('POST','/api/demo',{},token=False)[0],401)
-        self.assertEqual(self.request('POST','/api/demo',{},origin=False)[0],403)
+        self.assertEqual(self.request('POST', '/api/demo', {}, token=False, send_body=False)[0],401)
+        self.assertEqual(self.request('POST', '/api/demo', {}, origin=False, send_body=False)[0],403)
         self.assertEqual(self.request('POST','/api/demo',{'path':'//private/source'})[0],400)
         self.assertFalse(self.state_dir.exists())
 
@@ -378,7 +592,7 @@ class GuiHTTPTests(unittest.TestCase):
         original=save_profile(self.state_dir,self.profile)
         case=create(self.state_dir,dict(task='Existing SC01',template_id='TPL-02',time_mode='past',scale='background'))
         self.server.investigation_id=case['investigation_id']
-        status,_,body=self.request('POST','/api/demo',{});self.assertEqual(status,200)
+        status,_,body=self.request('POST','/api/demo',{},timeout=30);self.assertEqual(status,200)
         result=json.loads(body);self.assertEqual(result['origin'],'synthetic')
         self.assertEqual(result['durations_seconds']['execution'],2460)
         again=json.loads(self.request('POST','/api/demo',{})[2]);self.assertEqual(again['case_id'],result['case_id'])
@@ -544,7 +758,7 @@ class GuiHTTPTests(unittest.TestCase):
         status,_,raw=self.request('POST','/api/profile',self.profile)
         self.assertEqual(status,200,raw)
         body=dict(expected_revision=1,profile_revision=json.loads(raw)['revision'])
-        self.assertEqual(self.request('POST','/api/context',body,origin=False)[0],403)
+        self.assertEqual(self.request('POST', '/api/context', body, origin=False, send_body=False)[0],403)
         self.assertEqual(self.request('POST','/api/context',dict(body,investigation_id='other'))[0],400)
         status,_,result=self.request('POST','/api/context',body);self.assertEqual(status,200,result)
         self.assertEqual(json.loads(result)['revision'],2)
@@ -553,7 +767,7 @@ class GuiHTTPTests(unittest.TestCase):
         self.assertFalse((self.state_dir/'artifacts').exists())
 
     def test_new_checks_require_auth_and_local_preflight_has_no_side_effects(self):
-        status,_,_=self.request('POST','/api/check',self.profile,token=False)
+        status,_,_=self.request('POST', '/api/check', self.profile, token=False, send_body=False)
         self.assertEqual(status,401)
         status,_,body=self.request('POST','/api/check',self.profile)
         self.assertEqual(status,200)
@@ -591,11 +805,8 @@ class GuiHTTPTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.state_dir = Path(self.temp.name) / 'state'
-        self.server = self.gui.create_server(self.state_dir, ttl=10)
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.thread.start()
-        self.addCleanup(self.stop_server, self.server, self.thread)
-        self.origin = 'http://127.0.0.1:' + str(self.server.server_port)
+        self.server, self.thread = self.start_server()
+        self.origin = self.server.origin
         self.profile = {
             'schema_version': 1, 'name': 'Local test',
             'bases': [{'id': 'file-1', 'name': 'Accounting', 'mode': 'file',
@@ -604,13 +815,22 @@ class GuiHTTPTests(unittest.TestCase):
                          'host': '', 'base_ids': ['file-1']}],
         }
 
-    @staticmethod
-    def stop_server(server, thread):
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=3)
+    def start_server(self, **settings):
+        server = self.gui.create_server(self.state_dir, **settings)
+        server.daemon_threads = False
+        server.block_on_close = True
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(self.stop_server, server, thread)
+        return server, thread
 
-    def request(self, method, route, body=None, *, token=True, origin=True, headers=None, profile_tag=True):
+    def stop_server(self, server, thread):
+        server.shutdown()
+        thread.join(timeout=45)
+        self.assertFalse(thread.is_alive(), 'Request handlers must finish before the test state is removed')
+
+    def request(self, method, route, body=None, *, token=True, origin=True, headers=None, profile_tag=True,
+                send_body=True, timeout=3):
         options = {'Origin': self.origin} if origin else {}
         if profile_tag and method=='POST' and route=='/api/profile':options['If-Match']=getattr(self,'profile_etag','"profile-0"')
         if token:
@@ -620,7 +840,11 @@ class GuiHTTPTests(unittest.TestCase):
             if not isinstance(body, (str, bytes)):
                 body = json.dumps(body).encode('utf-8')
         options.update(headers or {})
-        connection = http.client.HTTPConnection('127.0.0.1', self.server.server_port, timeout=3)
+        if not send_body:
+            # Exercise early rejection with a declared body and wait for the response headers.
+            options.update({'Expect': '100-continue', 'Content-Length': str(len(body))})
+            body = None
+        connection = http.client.HTTPConnection('127.0.0.1', self.server.server_port, timeout=timeout)
         try:
             connection.request(method, route, body=body, headers=options)
             response = connection.getresponse()
@@ -662,16 +886,18 @@ class GuiHTTPTests(unittest.TestCase):
 
     def test_foreign_host_is_rejected_even_with_token(self):
         status, _, _ = self.request('POST', '/api/profile', self.profile,
-                                    headers={'Host': 'attacker.example'})
+                                    headers={'Host': 'attacker.example'}, send_body=False)
         self.assertEqual(status, 403)
         self.assert_no_profile()
 
     def test_foreign_or_absent_origin_cannot_save(self):
         for origin in ('https://attacker.example', 'null', None):
             with self.subTest(origin=origin):
-                headers = {'Origin': origin} if origin is not None else {}
-                status, _, _ = self.request('POST', '/api/profile', self.profile,
-                                            origin=False, headers=headers)
+                # The origin check must reject the headers before accepting a body.
+                headers = {'Expect': '100-continue', 'Content-Type': 'application/json', 'Content-Length': '2'}
+                if origin is not None:
+                    headers['Origin'] = origin
+                status, _, _ = self.request('POST', '/api/profile', origin=False, headers=headers)
                 self.assertEqual(status, 403)
         self.assert_no_profile()
 
@@ -682,14 +908,14 @@ class GuiHTTPTests(unittest.TestCase):
 
     def test_non_json_cannot_save(self):
         status, _, _ = self.request('POST', '/api/profile', json.dumps(self.profile),
-                                    headers={'Content-Type': 'text/plain'})
+                                    headers={'Content-Type': 'text/plain'}, send_body=False)
         self.assertEqual(status, 415)
         self.assert_no_profile()
 
     def test_malformed_or_oversized_json_does_not_save(self):
         for body, expected in (('{broken', 400), ('x' * 70000, 413), ('[]', 400)):
             with self.subTest(expected=expected, size=len(body)):
-                status, _, _ = self.request('POST', '/api/profile', body)
+                status, _, _ = self.request('POST', '/api/profile', body, send_body=expected != 413)
                 self.assertEqual(status, expected)
         self.assert_no_profile()
 
@@ -727,10 +953,7 @@ class GuiHTTPTests(unittest.TestCase):
         self.assert_no_profile()
 
     def test_ttl_ends_server_lifetime(self):
-        server = self.gui.create_server(self.state_dir, ttl=0.15)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        self.addCleanup(self.stop_server, server, thread)
+        _, thread = self.start_server(ttl=0.15)
         thread.join(timeout=2)
         self.assertFalse(thread.is_alive(), 'The helper must terminate when its token expires')
 

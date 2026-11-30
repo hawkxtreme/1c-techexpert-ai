@@ -137,7 +137,7 @@ def _verify_evidence(state_dir,doc):
                 found=read_record(state_dir,attachment['target_id'],record)['record']
                 proof={k:found[k] for k in ('source','file','byte_start','byte_end','sha256')}
             else:
-                found=artifact_evidence(state_dir,attachment['target_id'],record)
+                found=artifact_evidence(state_dir,attachment['target_id'],record,include_text=False)
                 source=next(s for s in targets[item['attachment']]['sources'] if s['id']==record)
                 proof=dict(source=record,file=source['name'],sha256=found['sha256'],byte_start=0,byte_end=source['bytes'])
         else:
@@ -244,7 +244,7 @@ def _validate(state_dir,doc):
     doc['unfinished_tool_runs']=[r['id'] for r in runs if r['status']=='running']
     plan=doc['observation_plan']
     if plan is not None:
-        _object(plan,('operations','sources','metrics','thresholds','duration_seconds','max_bytes','responsible','rollback','verification','status','evidence','start','end','collection_method','collection_state','rotation'),
+        _object(plan,('operations','sources','metrics','thresholds','duration_seconds','max_bytes','responsible','rollback','verification','status','evidence','start','end','collection_method','collection_state','rotation','measurement','collection_budget'),
                 ('operations','sources','metrics','duration_seconds','max_bytes','responsible','rollback','verification','status'))
         for key in ('operations','sources','metrics','thresholds'):
             if key in plan:_texts(plan[key],100)
@@ -265,6 +265,9 @@ def _validate(state_dir,doc):
                 if date.utcoffset() is None:raise InputError('observation window requires a time zone')
                 dates.append(date)
         if len(dates)==2 and (dates[1]-dates[0]).total_seconds()!=plan['duration_seconds']:raise InputError('observation window disagrees with duration')
+        from .observation_settings import validate_plan_options
+
+        validate_plan_options(plan)
     improvement=doc['improvement']
     if improvement is not None:
         _object(improvement,('applied','comparability','effect','goal','recurrence','window','evidence'),('applied','comparability','effect','goal','recurrence','window','evidence'))

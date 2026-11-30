@@ -295,6 +295,37 @@ class TJPrefixManifestTests(unittest.TestCase):
         with self.assertRaisesRegex(InputError, 'conflicting'):
             load_manifest(self.manifest(sources))
 
+    @unittest.skipUnless(os.name == 'nt', 'Windows short-path alias')
+    def test_same_native_file_with_short_windows_alias_has_one_source_identity(self):
+        from ctypes import WinDLL, create_unicode_buffer
+        from ctypes.wintypes import DWORD, LPCWSTR, LPWSTR
+
+        get_short_path = WinDLL('kernel32').GetShortPathNameW
+        get_short_path.argtypes = (LPCWSTR, LPWSTR, DWORD)
+        get_short_path.restype = DWORD
+        long_path = self.log.resolve(strict=True)
+        length = get_short_path(str(long_path), None, 0)
+        self.assertGreater(length, 0)
+        buffer = create_unicode_buffer(length)
+        written = get_short_path(str(long_path), buffer, length)
+        self.assertTrue(0 < written < length)
+        short_path = Path(buffer.value)
+        if short_path == long_path:
+            self.skipTest('No distinct short name for the Windows test path')
+        self.assertTrue(short_path.samefile(long_path))
+
+        stable = dict(PROFILE, path=str(long_path))
+        prefix = dict(PROFILE, path=str(short_path), read_mode='tj-prefix-v1')
+        for sources in ([stable, prefix], [prefix, stable]):
+            with self.subTest(first_mode=sources[0].get('read_mode', 'stable')):
+                with self.assertRaisesRegex(InputError, 'conflicting'):
+                    load_manifest(self.manifest(sources))
+
+        second_prefix = dict(prefix, path=str(long_path))
+        sources = source_coverage.inspect_manifest(self.manifest([prefix, second_prefix]))['sources']
+        self.assertEqual([source['availability'] for source in sources], ['captured', 'duplicate_source'])
+        self.assertEqual(sources[1]['duplicate_of'], 's1')
+
     def test_equal_text_events_are_not_deduplicated_by_payload_or_snapshot_hash(self):
         other = self.root / 'other.log'
         other.write_bytes(ROW)

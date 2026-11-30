@@ -16,7 +16,8 @@ import zipfile
 import unicodedata
 from datetime import datetime,timezone
 
-from .artifacts import artifact_evidence,encoded,load_artifact,read_artifact_request
+from .artifacts import artifact_evidence,encoded,load_artifact,read_artifact_request,requires_sql_review
+from .sql_text import TEXT_FIELDS
 from .inputs import InputError,json_value,read_snapshot
 from .investigations import load as load_investigation
 from .knowledge import load_library as knowledge_catalogue
@@ -161,6 +162,8 @@ def _known(doc,state_dir):
                 add('CONNECTION',registration.get('endpoint'));add('NODE',registration.get('cluster_host'));add('DB',registration.get('ref'))
                 add('PATH',registration.get('executable'))
                 properties=registration.get('properties',{});add('NODE',properties.get('db-server'));add('DB',properties.get('db-name'));add('DB',properties.get('name'))
+                observation=registration.get('windows_observation',{})
+                add('NODE',observation.get('host'));add('ID',observation.get('worker_id'))
         for node in graph['nodes']:add('NODE',node['name']);add('ID',node['reported_identity'])
         for kind in ('clusters','dbms_instances'):
             for resource in graph[kind]:add('ID',resource['reported_identity']);label(resource['name'])
@@ -243,7 +246,7 @@ def _json_secrets(text,privacy):
             for key,child in item.items():
                 if re.fullmatch(SECRET_NAME,key,re.I):
                     item[key]='[SECRET_REMOVED]';privacy.counts['secret']+=1
-                elif key in ('query','query_text','batch_text','query_sql_text','sql_text','statement','query_plan') and isinstance(child,str):
+                elif key in TEXT_FIELDS and isinstance(child,str):
                     item[key]='[SQL_TEXT_OMITTED]';privacy.counts['sql_text']+=1
                 elif isinstance(child,(dict,list)):stack.append((child,depth+1))
         elif isinstance(item,list):stack.extend((child,depth+1) for child in item)
@@ -310,6 +313,11 @@ def _source_bytes(state_dir,doc,evidence_id):
             raise InputError('private client episodes require separate reviewed observations; raw UI evidence is not a public excerpt')
         if kind=='os_metrics' and 'process_io' in artifact['result']:
             raise InputError('private process measurements require separate prepared text')
+        if requires_sql_review(artifact):
+            rows=artifact['result'].get('rows')
+            summary=dict(kind=kind, retained_row_count=len(rows) if isinstance(rows,list) else None,
+                         raw_source='requires_local_review')
+            result=dict(text=json.dumps(summary,ensure_ascii=False),truncated=False)
         else:result=artifact_evidence(state_dir,attachment['target_id'],evidence['record'])
     else:
         result=dict(text=json.dumps(dict(kind='calculation',report_digest=attachment['report_sha256']),ensure_ascii=False),truncated=False)

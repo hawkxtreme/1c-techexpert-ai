@@ -1,4 +1,5 @@
 """Offline authored knowledge, explicit dependencies and noncausal review flags."""
+from datetime import date
 import hashlib
 import json
 from pathlib import Path,PurePosixPath
@@ -82,6 +83,37 @@ def _rights(value):
     if not isinstance(actions,list) or len(actions)>16 or any(not isinstance(a,str) or len(a)>256 for a in actions):raise InputError('invalid permitted source actions')
     return dict(value)
 
+def _validate_source_material(source, rights):
+    if 'material_type' not in source:
+        return
+    if source['material_type'] not in ('text', 'code', 'image', 'test_data'):
+        raise InputError('invalid knowledge source material type')
+    _text(source.get('title'), 512)
+    if 'version' not in source:
+        raise InputError('knowledge source needs a version or an explicit unknown value')
+    if source['version'] is not None:
+        _text(source['version'], 128)
+    for field in ('date', 'rights_checked_at'):
+        value = source.get(field)
+        if field == 'date' and field in source and value is None:
+            continue
+        try:
+            canonical_date = date.fromisoformat(value).isoformat()
+        except (TypeError, ValueError) as exc:
+            raise InputError('invalid knowledge source ' + field) from exc
+        if value != canonical_date:
+            raise InputError('invalid knowledge source ' + field)
+    if source.get('rights') is None or 'allowed_actions' not in rights or 'attribution' not in rights:
+        raise InputError('knowledge source material requires explicit rights and attribution')
+    if rights['status'] == 'allowed_with_conditions' and 'conditions_url' not in rights:
+        raise InputError('conditional source rights require a conditions URL')
+
+
+def source_basis(source):
+    return {key: value for key, value in source.items()
+            if key not in ('link', 'checked_at', 'rights_checked_at')}
+
+
 def validate_card_annotations(card):
     event_card = card.get('type') == 'tj_event'
     if not event_card and 'event_types' not in card and 'claims' not in card:
@@ -141,7 +173,9 @@ def load_library(root=None, *, expected_knowledge_digest=None):
         _url(item.get('url'))
         if item.get('storage')!='url_only':raise InputError('original source storage is not permitted')
         _text(item.get('checked_at'),128);_text(item.get('publisher'),512)
-        sources[item['id']]=dict(item,lifecycle=_lifecycle(item.get('lifecycle')),link=_link(item.get('link')),rights=_rights(item.get('rights')))
+        rights = _rights(item.get('rights'))
+        _validate_source_material(item, rights)
+        sources[item['id']]=dict(item,lifecycle=_lifecycle(item.get('lifecycle')),link=_link(item.get('link')),rights=rights)
     entries=index.get('cards')
     if not isinstance(entries,list) or len(entries)>MAX_CARDS:raise InputError('invalid knowledge card count')
     ids=set();paths=set()

@@ -2,7 +2,7 @@
 from pathlib import Path
 
 from .inputs import InputError
-from .sqlserver_queries import OPERATIONS as SQL_QUERIES
+from .sqlserver_queries import OPERATIONS as SQL_QUERIES, PROFILES as SQL_PROFILES
 
 OPERATIONS=('artifact.evidence','apdex.import','jr.import','jr.events','jr.record',
     'source.snapshot','source.search','source.read','rac.observe','postgresql.observe','sqlserver.observe',
@@ -26,11 +26,16 @@ def journal_schema(cap):
 
 
 def testpilot_schema(cap):
+    from .client_endpoint import SUPPORTED_BUILDS
     endpoint=cap.obj(dict(port=dict(type='integer',minimum=1,maximum=65535),pid=dict(type='integer',minimum=1,maximum=2**32-1),
                           lifetime=cap.string(20,pattern='[1-9][0-9]{0,19}')),['port','pid','lifetime'])
-    navigation=cap.obj(dict(link=cap.string(300),ready_form=cap.string(300)),['link','ready_form'])
+    row=cap.obj(dict(list_form=cap.string(300),table=cap.string(100),column=cap.string(100)),
+                ['list_form','table','column'])
+    navigation=cap.obj(dict(link=cap.string(300),current_row=row,ready_form=cap.string(300)),['ready_form'])
+    navigation['oneOf']=[dict(required=['link']),dict(required=['current_row'])]
     return cap.obj(dict(endpoint=endpoint,python=cap.FILE,database_mode=cap.string(16,enum=['file','server','unknown'],default='unknown'),
-                        navigation=navigation),['endpoint','python'])
+                        platform_build=cap.string(32,enum=list(SUPPORTED_BUILDS)),navigation=navigation,
+                        form_inventory=dict(type='boolean',const=True)),['endpoint','python'])
 
 
 def connection_schema(cap,kind):
@@ -89,11 +94,11 @@ def routes(cap):
         'source.read':route(dict(**artifact,path=cap.FILE,start=cap.integer(1,8388608,1),limit=cap.integer(1,200,50)),['artifact_id','path'],
             ['verified saved source artifact'],'bounded source lines; static code does not establish runtime execution',
             ['artifact_id','path','sha256','lines','total_lines','has_more'],dict(path=dict(type='string'),lines=dict(type='array'),total_lines=dict(type='integer'),has_more=dict(type='boolean'))),
-        'client.import':route(dict(path=cap.FILE),['path'],['selected normalized client-episode-v1 file'],
-            'retain a private supplied Testpilot projection or operator markers, with independent readiness and counter status',outputs),
+        'client.import':route(dict(path=cap.FILE),['path'],['selected normalized client-episode-v1 or client-episode-v2 file'],
+            'retain a private Testpilot projection or operator markers, including selected form observations when supplied',outputs),
         'client.observe':route(testpilot_schema(cap)['properties'],['endpoint','python'],
             ['explicit existing local Windows thin TestClient and separately installed Testpilot environment'],
-            'read active client and session counters or perform one explicitly selected local list navigation; no application readiness or cause inference',outputs,timeout=50),
+            'read active client, session counters and explicitly selected window inventory, or perform one approved local list navigation',outputs,timeout=50),
     }
     result['apdex.import']['input_schema']['oneOf'] = [
         dict(required=['target_seconds'], properties=dict(inventory_only=dict(const=False))),
@@ -102,7 +107,9 @@ def routes(cap):
     ]
     for kind,queries in [('rac',RAC_QUERIES),('postgresql',PG_QUERIES),('sqlserver',SQL_QUERIES)]:
         settings=connection_schema(cap,kind);args=dict(settings['properties'],query=cap.string(32,enum=list(queries)))
-        if kind=='rac':args.update(cluster=cap.string(36),infobase=cap.string(36))
+        if kind == 'rac':
+            args.update(cluster=cap.string(36), infobase=dict(cap.string(36),
+                description='Required for infobase_info. Optional server-side UUID filter for sessions and connections.'))
         if kind=='sqlserver':args['window']=cap.WINDOW
         result[kind+'.observe']=route(args,settings['required']+['query'],['explicit existing '+kind+' connection and read rights'],
             'fixed read-only query; private snapshot, unavailable visibility remains unknown',outputs,timeout=35 if kind=='rac' else 25)
@@ -122,17 +129,24 @@ def routes(cap):
             value['compatibility']=dict(profile='PostgreSQL16 fixed monitoring queries',other_versions='unverified',statements='requires existing public.pg_stat_statements views')
             value['rights']+=['connect to selected database with existing libpq account','SELECT monitoring views; pg_read_all_stats optional for wider visibility; no grants or extension setup']
         elif name=='sqlserver.observe':
-            value['compatibility']=dict(profile='sqlserver-2022-monitor-v1',other_versions='unverified',clients='Go sqlcmd1.10.x or ODBC sqlcmd18; fixed version probe')
+            value['compatibility']=dict(profile='SQL Server 2019 and 2022 fixed monitoring queries',
+                profiles=list(SQL_PROFILES.values()),other_versions='unsupported',clients='Go sqlcmd1.10.x or ODBC sqlcmd18; fixed version probe')
             value['rights']+=['existing SQLCMDPASSWORD session profile or current integrated account; no password argument',
-                'SQL2022 VIEW SERVER PERFORMANCE STATE for server DMVs; VIEW DATABASE PERFORMANCE STATE for Query Store; no grants or setup']
+                'SQL Server 2019 VIEW SERVER STATE for server DMVs and VIEW DATABASE STATE for Query Store',
+                'SQL Server 2022 VIEW SERVER PERFORMANCE STATE for server DMVs and VIEW DATABASE PERFORMANCE STATE for Query Store']
         elif name=='client.observe':
-            value['compatibility']=dict(profile='Windows thin TestClient 8.3.27.1989 with Testpilot 1.9.2',
-                                        endpoint='verified local IPv4 listener identity',
-                                        navigation='existing closed-list local e1cib link with exact form predicate')
+            from .client_endpoint import SUPPORTED_BUILDS
+            value['compatibility']=dict(profile='Windows thin TestClient with Testpilot 1.9.2',
+                                        platform_builds=list(SUPPORTED_BUILDS),
+                                        endpoint='verified local IPv4 listener identity and approved executable build',
+                                        navigation='one local list link or one current row in the exact active catalogue list',
+                                        readiness='exact observed form metadata',
+                                        inventory='optional bounded direct managed forms of observed application windows')
             value['rights']+=['existing selected test-client access under current Windows account',
-                             'navigation may run application handlers and requires explicit approval for the selected link']
+                             'explicit approval for the selected form reads or navigation and its application handlers']
         elif name=='client.import':
-            value['compatibility']=dict(profile='client-episode-v1',network=False,origins=['testpilot','manual'])
+            value['compatibility']=dict(profile='client-episode-v1',profiles=['client-episode-v1','client-episode-v2'],
+                                        network=False,origins=['testpilot','manual'])
     return result
 
 

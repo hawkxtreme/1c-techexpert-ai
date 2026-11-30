@@ -27,8 +27,11 @@ class _Window:
 
     def view(self, status):
         profile, investigation = self.server.configuration_result
-        return dict(wizard_status=status, investigation_id=self.server.investigation_id,
-                    profile_revision=profile, investigation_revision=investigation)
+        result = dict(wizard_status=status, investigation_id=self.server.investigation_id,
+                      profile_revision=profile, investigation_revision=investigation)
+        if self.server.section == 'observation':
+            result['section'] = 'observation'
+        return result
 
 
 class SetupWindows:
@@ -91,7 +94,8 @@ class SetupWindows:
         if cancel.is_set():
             return dict(status='cancelled', operation='init')
         try:
-            server = create_server(state, ttl=request['ttl_seconds'], investigation_id=case, entrypoint_sha256=entrypoint)
+            server = create_server(state, ttl=request['ttl_seconds'], investigation_id=case, entrypoint_sha256=entrypoint,
+                                   section=request.get('section', 'sources'))
         except (OSError, ValueError):
             return _refuse('setup_listener_unavailable', 'Check loopback access and the selected investigation.')
         worker = Thread(target=server.serve_forever, daemon=True, name='techexpert-init')

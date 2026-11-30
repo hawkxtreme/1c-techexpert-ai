@@ -9,13 +9,14 @@ import time
 
 from . import __version__
 from . import capabilities,operation_state as fs,operation_process,kernel_context
-from . import check_history,context_intake,context_program,os_observation
+from . import check_history,context_intake,context_program,os_observation,sql_text
 from .inputs import InputError
 from .storage import ROOT
 
 TERMINAL={'succeeded','partial','invalid_input','failed','cancelled','interrupted'}
 FLOOR=10*1024**3
 DISK=256*1024**2
+REMOTE_OS_STOP_LIMITATION = 'Remote SSH/WinRM process stop is unknown after an interrupted connection; the remote probe has its own duration bound.'
 
 def _semantic(request):
     result={k:v for k,v in request.items() if k!='executor_id'}
@@ -45,9 +46,11 @@ def _context(state,request):
     return dict(**context,report_sha256=fs.digest(doc),profile_sha256=doc['profile_sha256'])
 
 def _versions():
+    from .readiness import read_inventory
     from .storage import knowledge_revision
-    manifest=fs.read(ROOT/'src/techexpert/assets/bundle-manifest.json',1024**2)
-    return dict(product=__version__,rules_inventory_sha256=fs.digest(manifest),knowledge=knowledge_revision())
+    manifest = read_inventory(ROOT)
+    return dict(product=__version__,rules_inventory_sha256=fs.digest(manifest),knowledge=knowledge_revision(),
+                sql_text_projection=sql_text.PROFILE)
 
 def _snapshot_folder(state,kind,identifier,revision=None):
     if kind not in ('cases','artifacts','comparisons','investigations') or not isinstance(identifier,str) or len(identifier)!=32 or any(c not in 'abcdef0123456789' for c in identifier):
@@ -280,6 +283,48 @@ def _fit_view(view,budget,*,strict=False):
     if len(fs.encode(small))>budget:raise InputError('output_limit')
     return small
 
+def _legacy_sql_evidence(state, artifact_id):
+    from .artifacts import read_artifact_record, requires_sql_review
+
+    report, _ = read_artifact_record(state, artifact_id)
+    return requires_sql_review(report)
+
+
+def _protect_sql_presentation(state, plan, view):
+    data = view['data']
+    if not data or plan['versions'].get('sql_text_projection') == sql_text.PROFILE:
+        return
+    request = plan['request']
+    operation = request['operation']
+    kind = data.get('kind')
+    if operation in ('artifact.show', 'postgresql.observe', 'sqlserver.observe') and kind in sql_text.PROFILES:
+        safe = sql_text.safe_result(data['result'], kind)
+        view['data'] = dict(data, result=safe)
+        return
+    withheld = operation == 'artifact.evidence' and _legacy_sql_evidence(state, request['arguments']['artifact_id'])
+    if operation == 'code.execute':
+        for call in data.get('calls', ()):
+            identifier = call.get('run_id')
+            if not identifier or not call.get('output_sha256'):
+                continue
+            used = call.get('operation')
+            if used in ('postgresql.observe', 'sqlserver.observe'):
+                adapter = used.split('.', 1)[0]
+                if plan['versions'].get('sql_text_projection') != sql_text.PROFILES[adapter]:
+                    withheld = True
+                    break
+            if used in ('artifact.evidence', 'artifact.show'):
+                child = fs.plan(fs.folder(state, identifier))['request']
+                if _legacy_sql_evidence(state, child['arguments']['artifact_id']):
+                    withheld = True
+                    break
+    if withheld:
+        view.update(status='partial', data=None, stop_reason='legacy_sql_output_requires_review',
+                    result_availability='review_required')
+        view['limitations'] = [*view['limitations'],
+            'The verified historical output is retained. Its SQL contents require local review before delivery.']
+
+
 def _present(state,plan,value,*,replayed,strict=False,recovery_reason=None):
     data=value['data'] or {};request=plan['request']
     if request['operation']==context_program.OPERATION:
@@ -302,6 +347,7 @@ def _present(state,plan,value,*,replayed,strict=False,recovery_reason=None):
         knowledge_review=review_legacy_report(basis)
     view=dict(value,integrity_verified=True,replayed=replayed,current_product_version=__version__,current_knowledge_review=knowledge_review,
         cancellation_requested=value.get('cancellation_requested',False) or fs.safe(fs.folder(state,value['run_id'])/'cancel.json').exists())
+    _protect_sql_presentation(state, plan, view)
     if recovery_reason is None:
         recovery_reason=fs.read(fs.folder(state,value['run_id'])/'status.json',64*1024).get('recovery_previous_reason')
     if recovery_reason:
@@ -345,7 +391,7 @@ def _finish(state,folder,plan,current,worker,*,replayed=False,parent_guard=None)
             'Executor ID is caller-reported; this is a local run registry, not an authorization service.',
             'Model/harness resources are unknown. Disk budgets are monitored, not an atomic filesystem quota.',
             ('Managed CLI controller admission/replay/finalization is bounded and measured separately in kernel-call receipts; thin transport remains outside that process quota.' if plan.get('kernel') else 'Direct internal engine: worker limits exclude admission, replay and final control-layer verification/commit.'),
-            'Remote SSH/WinRM process stop is unknown after an interrupted connection; the remote probe has its own duration bound.',
+            REMOTE_OS_STOP_LIMITATION,
             'Source-check and knowledge reads retain their bounded output, not an independent full source snapshot.'])
     if context_intake.protects(request):
         value = context_intake.seal(value, data)
@@ -431,6 +477,10 @@ def status(state,run_id):
         observed_processes=dict(owner=owner,child=child),stop_verified=current.get('stop_verified',False),data=None,
         snapshots=[],evidence=[],truncated=False,context=plan['context'],limits=plan['request']['budget'],
         limitations=['Heartbeat age alone does not establish process completion. No request is restarted by status.'])
+    if view['operation'] == 'os.collect':
+        collector = plan.get('os_observation', {}).get('collector', plan['request']['arguments'])
+        if collector.get('transport') in ('ssh', 'winrm'):
+            view['limitations'].append(REMOTE_OS_STOP_LIMITATION)
     if has_output!=has_receipt:
         view.update(status='partial',execution_status=current['status'],result_availability='incomplete_commit')
     elif current.get('stop_reason')==fs.PROMOTION_BLOCKED and view['stop_verified']:

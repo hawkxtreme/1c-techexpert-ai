@@ -16,6 +16,11 @@ from .inputs import InputError, MAX_EVENTS, MAX_FILE_BYTES, MAX_RECORD_BYTES, MA
 
 PROFILE='1c-jr-sequential-8.3.27.1989-v1'
 PLATFORM='8.3.27.1989'
+WINDOWS_SERVER_PLATFORM='8.3.27.2074'
+WINDOWS_SERVER_PROFILE='1c-jr-sequential-8.3.27.2074-v1'
+WINDOWS_SERVER_READER=2
+SEQUENTIAL_PROFILES={PLATFORM: PROFILE, WINDOWS_SERVER_PLATFORM: WINDOWS_SERVER_PROFILE}
+SUPPORTED_PROFILES=(*SEQUENTIAL_PROFILES.values(), lgd.PROFILE)
 PLATFORM_VERSION=r'8\.3\.[0-9]{1,3}\.[0-9]{1,6}'
 HEADER=re.compile(rb'(?:\xef\xbb\xbf)?1CV8LOG\(ver 2\.0\)\r?\n([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\r?\n')
 
@@ -85,7 +90,14 @@ def _scan(data,source):
         if len(records)>MAX_EVENTS:raise InputError('JR record count exceeds limit')
     return match[1].decode('ascii').lower(),records,issues
 
-def parse_snapshot(sources,*,utc_offset=None):
+def _sequential_profile(platform_version):
+    if not isinstance(platform_version, str) or platform_version not in SEQUENTIAL_PROFILES:
+        raise InputError('sequential JR profile requires platform ' + ' or '.join(SEQUENTIAL_PROFILES))
+    return SEQUENTIAL_PROFILES[platform_version]
+
+
+def parse_snapshot(sources,*,utc_offset=None,platform_version=PLATFORM):
+    profile = _sequential_profile(platform_version)
     if utc_offset is not None and (not isinstance(utc_offset,str) or not re.fullmatch(r'[+-](?:[01]\d|2[0-3]):[0-5]\d',utc_offset) or utc_offset=='-00:00'):
         raise InputError('JR requires an explicit valid UTC offset or unknown')
     if not isinstance(sources,list) or not 1<=len(sources)<=32:raise InputError('JR requires 1..32 native files')
@@ -112,7 +124,8 @@ def parse_snapshot(sources,*,utc_offset=None):
         key=(values[0],values[-1]);item=dict(value=values[-2],uuid=values[1] if len(values)==4 else None)
         if key in dictionary and dictionary[key]!=item:
             dictionary[key]=None
-            issues.append(dict(code='ambiguous_dictionary',source=dictionaries[0][4],byte_start=start,byte_end=end))
+            issues.append(dict(code='ambiguous_dictionary', dictionary_tag=key[0],
+                               source=dictionaries[0][4], byte_start=start, byte_end=end))
         else:dictionary[key]=item
     records=[];counts=Counter();unresolved=Counter()
     for name,data,_,entries,source in scanned:
@@ -144,7 +157,7 @@ def parse_snapshot(sources,*,utc_offset=None):
                 database_identity=None,lifetime_epoch=None,job_identity=None)
             records.append(record);counts[record['event'] or 'unresolved_event']+=1
     if unresolved:issues.append(dict(code='unresolved_dictionary_references',counts=dict(unresolved)))
-    return dict(profile=PROFILE,journal_id=journal,utc_offset=utc_offset,event_count=len(records),records=records,counts=dict(counts),
+    return dict(profile=profile,journal_id=journal,utc_offset=utc_offset,event_count=len(records),records=records,counts=dict(counts),
         status='partial' if issues else 'parsed',issues=issues,uninterpreted_dictionary_tags=dict(unknown_tags),
         observed_local_range=[min((r['local_time'] for r in records),default=None),max((r['local_time'] for r in records),default=None)],
         database_identity=None,complete_incident_coverage=None,requires_ai_interpretation=True,
@@ -166,7 +179,7 @@ def _inventory(path):
     return entries
 
 
-def _profile(names):
+def _profile(names, *, platform_version=PLATFORM):
     names = [name.casefold() for name in names]
     sqlite = [name for name in names if name.endswith('.lgd')]
     if sqlite:
@@ -176,7 +189,7 @@ def _profile(names):
     if not 2<=len(names)<=32 or names.count('1cv8.lgf')!=1 or any(
             name!='1cv8.lgf' and not name.endswith('.lgp') for name in names):
         raise InputError('JR requires 1Cv8.lgf and 1..31 LGP parts')
-    return PROFILE
+    return _sequential_profile(platform_version)
 
 
 def reject_sidecars(path):
@@ -190,14 +203,12 @@ def reject_sidecars(path):
         raise InputError('LGD snapshot still has a SQLite sidecar; provide a closed standalone copy')
 
 
-def _check_profile_settings(profile, platform_version, utc_offset, consistency):
+def _check_profile_settings(profile, utc_offset, consistency):
     if profile==lgd.PROFILE:
         if consistency=='unknown':
             raise InputError('LGD requires a provided snapshot or a stopped writer')
         if utc_offset not in (None,'+00:00'):
             raise InputError('LGD records use native UTC; do not apply a local offset')
-    elif platform_version!=PLATFORM:
-        raise InputError('sequential JR profile requires platform '+PLATFORM)
 
 
 def reject_catalogue_sidecars(selected, relative_paths):
@@ -216,8 +227,8 @@ def check_catalogue_selection(plan, selection, settings):
     if any(group(item)!=parent for item in selection):
         raise InputError('select one native JR group')
     names = [PurePosixPath(item['relative_path']).name for item in selection]
-    profile = _profile(names)
-    _check_profile_settings(profile,settings.get('platform_version'),settings.get('utc_offset'),settings.get('consistency','unknown'))
+    profile = _profile(names, platform_version=settings.get('platform_version'))
+    _check_profile_settings(profile, settings.get('utc_offset'), settings.get('consistency','unknown'))
     if profile!=lgd.PROFILE:
         return profile,None
     saved = plan['result']
@@ -252,17 +263,17 @@ def read_journal(state_dir,path,*,platform_version=None,utc_offset=None,consiste
             or stat.S_ISREG(info.st_mode) and path.suffix.casefold()=='.lgd'):
         raise InputError('JR input must be a native journal directory or a standalone LGD file')
     before = _inventory(path) if stat.S_ISDIR(info.st_mode) else None
-    profile = _profile([item[0] for item in before] if before is not None else [path.name])
-    _check_profile_settings(profile,platform_version,utc_offset,consistency)
+    names = [item[0] for item in before] if before is not None else [path.name]
+    profile = _profile(names, platform_version=platform_version)
+    _check_profile_settings(profile, utc_offset, consistency)
     if profile==lgd.PROFILE:
         member = path if before is None else path/before[0][0]
         source,result = _sqlite_snapshot(member)
         sources = [source]
-        result['declared_writer_version'] = platform_version
     else:
         if sum(item[1] for item in before)>MAX_TOTAL_BYTES:raise InputError('JR snapshot exceeds byte limit')
         sources=[(item[0],read_snapshot(path/item[0])) for item in before]
-        result=parse_snapshot(sources,utc_offset=utc_offset)
+        result=parse_snapshot(sources,utc_offset=utc_offset,platform_version=platform_version)
     if input_files.chain(path)!=ancestry or (before is not None and before!=_inventory(path)):
         raise InputError('JR file set changed; provide a stable native snapshot')
     request=dict(path=str(path),platform_version=platform_version,utc_offset=utc_offset,consistency=consistency)
@@ -273,7 +284,7 @@ def _save_snapshot(state_dir, request, sources, result, *, intake=None):
     consistency = request['consistency']
     result.pop('records')
     result.update(consistency=consistency,consistency_basis='unknown' if consistency=='unknown' else 'user_declaration_only',
-                  atomic_snapshot_verified=False)
+                  atomic_snapshot_verified=False, declared_writer_version=request['platform_version'])
     return save_artifact(state_dir,'native-jr',request,sources,result,input_intake=intake)
 
 def _saved(state_dir,artifact_id):
@@ -283,19 +294,20 @@ def _saved(state_dir,artifact_id):
 
 def _parse_saved(state_dir, report):
     profile=report['result'].get('profile')
-    if report['kind']!='native-jr' or profile not in (PROFILE,lgd.PROFILE):raise InputError('artifact is not a supported native JR snapshot')
+    if report['kind']!='native-jr' or profile not in SUPPORTED_PROFILES:raise InputError('artifact is not a supported native JR snapshot')
     sources=[]
     for source in report['sources']:
         data=read_snapshot(source_path(artifact_folder(state_dir,report['artifact_id']),source))
         if len(data)!=source['bytes'] or hashlib.sha256(data).hexdigest()!=source['sha256']:
             raise InputError('JR snapshot integrity mismatch during read')
         sources.append((source['name'],data))
-    if _profile([name for name,_ in sources])!=profile:
+    version = report['result'].get('declared_writer_version', PLATFORM)
+    if _profile([name for name,_ in sources], platform_version=version)!=profile:
         raise InputError('saved JR sources disagree with the retained profile')
     if profile==lgd.PROFILE:
         name,raw=sources[0]
         return sources,lgd.parse_snapshot(raw,name)
-    return sources,parse_snapshot(sources,utc_offset=report['result']['utc_offset'])
+    return sources,parse_snapshot(sources,utc_offset=report['result']['utc_offset'],platform_version=version)
 
 def _window_rows(result, window):
     """Select recorded instants and describe the observations that were comparable."""

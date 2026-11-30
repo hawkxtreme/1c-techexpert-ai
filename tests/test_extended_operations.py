@@ -21,9 +21,10 @@ class ExtendedOperationTests(unittest.TestCase):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
         self.root=Path(self.temp.name);self.state=self.root/'state';self.sequence=0
 
-    def call(self,operation,key=None,**arguments):
+    def call(self,operation,key=None,*,budget=None,**arguments):
         self.sequence+=1
         request=dict(schema_version=1,operation_key=key or 'adapter-'+str(self.sequence),executor_id='test-harness',operation=operation,arguments=arguments)
+        if budget is not None:request['budget']=budget
         path=self.root/('request-'+str(self.sequence)+'.json');path.write_text(json.dumps(request,ensure_ascii=False),encoding='utf-8')
         invocation=self.kernel.invoke(self.state,'run',dict(request=str(path)))
         output=io.StringIO();self.kernel.emit(invocation,output);return json.loads(output.getvalue())
@@ -217,8 +218,9 @@ return {"source_matches": found["data"]["total_matches"], "lines": len(lines["da
         result=self.call('code.execute',program=program,bindings=dict(source_profile=source_profile,journal_profile=journal_profile,measurements=str(measurements),
             rac_request=dict(rac,query='clusters'),pg_request=dict(pg,query='activity')),
             scope=dict(operations=sorted(NEW),source_snapshots=[source_profile],journals=[journal_profile],measurements=[str(measurements)],
-                rac=[dict(settings=rac,queries=['clusters'],max_calls=1)],postgresql=[dict(settings=pg,queries=['activity'],max_calls=1)]))
-        self.assertEqual(result['status'],'partial',result.get('data',{}).get('diagnostic'))
+                rac=[dict(settings=rac,queries=['clusters'],max_calls=1)],postgresql=[dict(settings=pg,queries=['activity'],max_calls=1)]),
+            budget=dict(timeout_seconds=240))
+        self.assertEqual(result['status'],'partial',result)
         self.assertEqual(result['data']['execution_status'],'succeeded')
         self.assertEqual({call['operation'] for call in result['data']['calls']},NEW)
         self.assertEqual(len(result['snapshots']),5)

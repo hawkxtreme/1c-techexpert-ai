@@ -128,7 +128,8 @@ def _inputs(kind, report):
             result.append(_binding('artifact', source['id'], 'receipt', source['receipt_digest']))
     if kind == 'artifact' and report['kind'] == 'context_excerpt':
         source = details['source']
-        result.append(_binding(source['kind'], source['material_id'], 'attachment', source['report_sha256']))
+        if source['kind'] in ('case', 'artifact'):
+            result.append(_binding(source['kind'], source['material_id'], 'attachment', source['report_sha256']))
     if kind == 'artifact' and report['kind'] in ('apdex_preparation', 'fix_verification'):
         if report['kind'] == 'apdex_preparation':
             from .apdex_preparation import dependencies

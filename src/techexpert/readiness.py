@@ -67,8 +67,12 @@ def parse_inventory(data,*,expected_version=__version__):
     return doc
 
 
+def read_inventory(root):
+    return parse_inventory(read_snapshot(_member(root, MANIFEST), 1024 * 1024))
+
+
 def _inventory(root):
-    doc=parse_inventory(read_snapshot(_member(root,MANIFEST),1024*1024))
+    doc = read_inventory(root)
     groups=doc['components'];members=doc['members']
     good={};checks=[];total=0
     for group,names in groups.items():

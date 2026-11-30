@@ -86,6 +86,34 @@ class NativeJRTests(unittest.TestCase):
             source=artifact_folder(state,aid)/'sources/s2.bin';source.write_bytes(b'corrupt')
             with self.assertRaises(ValueError):self.api.list_events(state,aid)
 
+    def test_windows_server_sequential_profile_is_pinned_to_the_declared_build(self):
+        from src.techexpert import update_state
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            journal = root / 'input'
+            journal.mkdir()
+            (journal / '1Cv8.lgf').write_bytes(DICTIONARY)
+            (journal / '20261116000000.lgp').write_bytes(HEADER + event())
+            state = root / 'state'
+            with self.assertRaisesRegex(ValueError, 'sequential JR profile requires platform'):
+                self.api.read_journal(state, journal, platform_version='8.3.27.2075')
+            self.assertFalse(state.exists())
+            report = self.api.read_journal(state, journal, platform_version='8.3.27.2074', utc_offset='+03:00')
+            self.assertEqual(report['result']['profile'], self.api.WINDOWS_SERVER_PROFILE)
+            self.assertEqual(report['result']['declared_writer_version'], '8.3.27.2074')
+            page = self.api.list_events(state, report['artifact_id'], event='_$Job$_.Start')
+            self.assertEqual(page['total_matched'], 1)
+            record = self.api.read_record(state, report['artifact_id'], page['records'][0]['id'])
+            self.assertTrue(record['integrity_verified'])
+
+            formats = update_state.inspect_state(state)['schemata']
+            readers = [self.api.WINDOWS_SERVER_READER]
+            self.assertEqual(formats['native-journal-profiles'], readers)
+            metadata = dict(version='0.94.0', knowledge_schema=2, state_contract=update_state.STATE_CONTRACT)
+            self.assertFalse(update_state.supports(metadata, formats))
+            self.assertTrue(update_state.supports(metadata, formats, native_journal_schemas=readers))
+
     def test_second_snapshot_read_cannot_become_unverified_evidence(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);jr=root/'input';jr.mkdir();state=root/'state'

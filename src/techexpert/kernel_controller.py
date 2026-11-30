@@ -1,6 +1,7 @@
 """Fixed bounded engine process; no runtime arbitrary-code or provider setting."""
 import hashlib
 import gc
+from importlib import import_module
 import os
 from pathlib import Path
 import platform
@@ -14,6 +15,12 @@ if __package__ in (None,''):
 
 from . import operation_state as fs,kernel_context as context
 from .inputs import InputError,read_snapshot,json_value
+
+CONTROL_MODULES={
+    'context-task': 'investigation_task',
+    'os-observation': 'os_observation',
+    'profile-files': 'profile_files',
+}
 
 
 def main(folder,memory_bytes):
@@ -41,14 +48,16 @@ def main(folder,memory_bytes):
         time.sleep(.01)
     permit=fs.read(directory/'start-permit.json',8192)
     if permit.get('plan_sha256')!=fs.digest(plan) or permit.get('child')!=fs.process_identity(os.getpid()):raise InputError('kernel permit process identity mismatch')
-    from . import capabilities,operations,kernel,context_intake,investigation_task,os_observation,profile_files
+    from . import kernel
     started=time.monotonic();admitted_at=started;response_limit=kernel.MAX_RESPONSE;run_id=None
-    request=None;operation=None
+    request=None;operation=None;control=None
     try:
         action=plan['action'];args=kernel._arguments(action,plan['arguments']);request=None;run_id=args.get('run_id')
         timeout=plan['limits']['query_seconds']
         if action in kernel._REQUEST_ACTIONS:
-            control={'context-task':investigation_task,'os-observation':os_observation,'profile-files':profile_files}.get(action)
+            module=CONTROL_MODULES.get(action)
+            if module:
+                control=import_module('.'+module,__package__)
             limit=control.MAX_REQUEST if control else 128*1024
             path=fs.safe(args['request']) if control else args['request']
             raw=json_value(read_snapshot(path,limit).decode('utf-8-sig'),reject_duplicates=True)
@@ -56,8 +65,12 @@ def main(folder,memory_bytes):
                 operation=control.OPERATION
                 request=control.normalize(raw)
             else:
-                request=(context_intake.prepare(raw) if action=='context-intake' else
-                         capabilities.normalize_request(raw))
+                if action=='context-intake':
+                    from . import context_intake
+                    request=context_intake.prepare(raw)
+                else:
+                    from . import capabilities
+                    request=capabilities.normalize_request(raw)
                 operation=request['operation']
                 timeout=request['budget']['timeout_seconds'];response_limit=request['budget']['max_result_bytes']
                 run_id=hashlib.sha256(request['operation_key'].encode()).hexdigest()
@@ -66,12 +79,16 @@ def main(folder,memory_bytes):
         admitted_at=time.monotonic()
         if context.stop():raise TimeoutError(context.stop())
         state=Path(plan['state_dir'])
-        if action=='run':value=operations.run(state,request)
-        elif action=='context-task':value=investigation_task.record(state,request)
-        elif action=='os-observation':value=os_observation.control(state,request)
-        elif action=='profile-files':value=dict(status='succeeded', data=profile_files.inspect(request, stop=context.stop))
+        if action=='run':
+            from . import operations
+            value=operations.run(state,request)
+        elif action=='context-task':value=control.record(state,request)
+        elif action=='os-observation':value=control.control(state,request)
+        elif action=='profile-files':value=dict(status='succeeded', data=control.inspect(request, stop=context.stop))
         elif action=='context-intake':value=context_intake.acquire(state,request)
-        elif action=='context-attach':value=context_intake.attach(state,args['run_id'],int(args['revision']))
+        elif action=='context-attach':
+            from . import context_intake
+            value=context_intake.attach(state,args['run_id'],int(args['revision']))
         elif action=='context-read':
             from .context_disclosure import read_selection
             value=read_selection(state,json_value(args['selection'],reject_duplicates=True))
@@ -81,9 +98,14 @@ def main(folder,memory_bytes):
             progress=view(state,args['investigation_id'],comparison=comparison)
             value=dict(status='partial' if progress['operation_inventory']=='incomplete' else 'succeeded',
                        operation='investigation.progress',data=progress)
-        elif action=='cancel':value=operations.cancel(state,args['run_id'],executor_id=args['executor_id'])
         elif action=='inspect':value=dict(status='succeeded',call=kernel.inspect_call(state,args['call_id']))
-        else:value={'result':operations.result,'status':operations.status,'reconcile':operations.reconcile}[action](state,args['run_id'])
+        else:
+            from . import operations
+            if action=='cancel':
+                value=operations.cancel(state,args['run_id'],executor_id=args['executor_id'])
+            else:
+                query={'result':operations.result,'status':operations.status,'reconcile':operations.reconcile}[action]
+                value=query(state,args['run_id'])
         code={'succeeded':0,'partial':1,'invalid_input':2,'failed':3,'cancelled':130,'interrupted':1}.get(value['status'],1)
     except MemoryError:
         value=dict(status='failed',stop_reason='kernel_memory_limit',run_id=run_id,data=None);code=3
@@ -92,10 +114,10 @@ def main(folder,memory_bytes):
         value=dict(status='cancelled' if cancelled else 'failed',stop_reason='cancelled' if cancelled else 'kernel_timeout',run_id=run_id,data=None);code=130 if cancelled else 3
     except (OSError,ValueError,KeyError,TypeError,RecursionError) as exc:
         private=plan['action'].startswith('context-') or plan['action']=='investigation-progress' or (type(request) is dict and
-            (context_intake.protects(request) or request.get('operation')=='code.context'))
+            ('presentation' in request or request.get('operation')=='code.context'))
         message='The selected local context request could not be completed.' if private else str(exc)[:512]
         value=dict(status='error',message=message,data=None);code=2
-        if plan['action']=='context-task' and isinstance(exc,investigation_task.TaskError):
+        if plan['action']=='context-task' and control is not None and isinstance(exc,control.TaskError):
             value.update(message=str(exc),stop_reason=exc.reason)
     dispatch_finished=time.monotonic()
     try:

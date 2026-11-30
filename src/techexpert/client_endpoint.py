@@ -11,6 +11,7 @@ from .windows_native import file_version, process_image
 
 
 BUILD='8.3.27.1989'
+SUPPORTED_BUILDS=(BUILD,'8.3.27.2074')
 _ROW=struct.Struct('<6I')
 _LISTENERS=3     # TCP_TABLE_OWNER_PID_LISTENER
 _CONNECTIONS=4   # TCP_TABLE_OWNER_PID_CONNECTIONS
@@ -57,7 +58,7 @@ def listener(port):
     return matches[0]
 
 
-def inspect_endpoint(port):
+def describe_endpoint(port):
     selected=listener(port)
     pid=selected['pid']
     identity=process_identity(pid)
@@ -67,11 +68,21 @@ def inspect_endpoint(port):
         path=process_image(pid)
     except (OSError, ValueError) as error:
         raise InputError('selected TestClient process image unavailable') from error
-    if path.name.casefold()!='1cv8c.exe' or file_version(path)!=BUILD:
+    if path.name.casefold()!='1cv8c.exe':
+        raise InputError('supported Windows thin TestClient executable required')
+    build=file_version(path)
+    if build not in SUPPORTED_BUILDS:
         raise InputError('supported Windows thin TestClient build required')
     if process_identity(pid)!=identity or listener(port)!=selected:
         raise InputError('selected TestClient ownership changed during inspection')
-    return dict(port=port,pid=pid,lifetime=identity['lifetime'])
+    return dict(endpoint=dict(port=port,pid=pid,lifetime=identity['lifetime']),platform_build=build)
+
+
+def inspect_endpoint(port, *, platform_build=None):
+    details=describe_endpoint(port)
+    if platform_build is not None and details['platform_build']!=platform_build:
+        raise InputError('selected TestClient build differs from the approved build')
+    return details['endpoint']
 
 
 def verify_connection(endpoint,caller_pid):

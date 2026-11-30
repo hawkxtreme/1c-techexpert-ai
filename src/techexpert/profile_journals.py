@@ -113,13 +113,21 @@ def _configuration_status(source, timestamp_profile=None):
         return 'path_required'
     if not settings.get('platform_version'):
         return 'version_required'
-    if settings['platform_version'] != native_tj.PLATFORM_VERSION:
+    kind = source['type']
+    version = settings['platform_version']
+    server_hourly = kind == 'tj' and version == native_tj.WINDOWS_SERVER_VERSION
+    if kind == 'jr':
+        supported_version = version in native_jr.SEQUENTIAL_PROFILES
+    else:
+        supported_version = version == native_tj.PLATFORM_VERSION or server_hourly
+    if not supported_version:
         return 'version_unsupported'
     try:
         native_tj._offset(settings.get('utc_offset'))
     except ValueError:
         return 'offset_required'
-    kind = source['type']
+    if server_hourly and timestamp_profile != HOURLY_MINUTE:
+        return 'hourly_rotation_required'
     declared = settings.get('timestamp_format')
     if timestamp_profile in TIMESTAMP_FORMATS:
         if kind != 'tj' or declared not in (None, '', TIMESTAMP_FORMATS[timestamp_profile]):
@@ -251,7 +259,8 @@ def _plan(state, output, binding, source, public, window, selection, *, timestam
         raise InputError('no_journal_files')
     plan = dict(binding=binding, source=public['source'], kind=kind, window=window,
                 window_basis=public['window_basis'], root=str(root))
-    manifest_path = output / 'profile-journal-manifest.json'
+    # Windows may expand short directory aliases when the generated file is opened.
+    manifest_path = (output / 'profile-journal-manifest.json').resolve()
     raw = review = None
     if kind == 'tj':
         settings = source['settings']
@@ -311,7 +320,8 @@ def _capture_jr(output, plan, settings, stop):
         raise PreviewChanged('journal group changed during capture')
     request = dict(path=plan['root'], platform_version=settings['platform_version'],
                    utc_offset=settings['utc_offset'], consistency='unknown')
-    result = native_jr.parse_snapshot(sources, utc_offset=request['utc_offset'])
+    result = native_jr.parse_snapshot(sources, utc_offset=request['utc_offset'],
+                                      platform_version=request['platform_version'])
     return native_jr._save_snapshot(output, request, sources, result)
 
 

@@ -10,12 +10,13 @@ from .inputs import InputError
 from .storage import ROOT
 
 def run(folder,*,guard,on_started,timeout,memory_bytes=1024**3):
-    argv=[sys.executable,'-B','-X','utf8','-m','src.techexpert.operation_worker',str(folder)]
+    worker = Path(__file__).with_name('operation_worker.py')
+    argv = [sys.executable, '-B', '-X', 'utf8', str(worker), str(folder), str(ROOT)]
     if os.name=='nt':
         from .windows_native import current_executable,run as native_run
-        # The native runner's cwd also owns its bounded stdout/stderr files.
-        argv=[current_executable(),'-B','-X','utf8',str(Path(__file__).with_name('operation_worker.py')),str(folder),str(ROOT)]
-        return native_run(argv,cwd=folder,guard=guard,on_started=on_started,timeout=timeout,memory_bytes=memory_bytes)
+        argv[0] = current_executable()
+        return native_run(argv,cwd=folder,guard=guard,on_started=on_started,timeout=timeout,
+                          memory_bytes=memory_bytes,fallback_cwd=Path(argv[0]).parent)
     started=time.monotonic();reason=None;error=None;tree_finished=False
     with (folder/'stdout.bin').open('xb') as output,(folder/'stderr.bin').open('xb') as diagnostics:
         process=subprocess.Popen(argv,cwd=ROOT,stdin=subprocess.DEVNULL,stdout=output,stderr=diagnostics,start_new_session=True)

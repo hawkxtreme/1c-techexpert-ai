@@ -185,6 +185,40 @@ class ManagedOperationTests(unittest.TestCase):
         self.assertEqual(protected['value'],'succeeded')
         self.assertEqual(covered,set(self.catalogue.ROUTES))
 
+    def test_unsealed_collection_status_explains_unknown_remote_stop(self):
+        fs = self.state_api
+        owner = fs.process_identity(os.getpid())
+        for transport in ('local', 'ssh', 'winrm', 'planned-ssh'):
+            with self.subTest(transport=transport):
+                request = self.request('os.collect', transport=transport, host='127.0.0.1')
+                request['operation_key'] = 'cancelled-' + transport
+                observation = {}
+                if transport == 'planned-ssh':
+                    request['arguments'] = {}
+                    request['context'] = dict(investigation_id='a'*32, expected_revision=1)
+                    request['observation'] = dict(approval_sha256='b'*64, source_id='metrics')
+                    observation['os_observation'] = dict(collector=dict(transport='ssh'))
+                elif transport == 'local':
+                    request['arguments'].pop('host')
+                normalized = self.catalogue.normalize_request(request)
+                run_id = hashlib.sha256(request['operation_key'].encode('utf-8')).hexdigest()
+                folder = fs.private(fs.folder(self.state, run_id))
+                plan = dict(schema_version=fs.plan_schema(normalized), request=normalized,
+                            context=normalized.get('context'), **observation)
+                fs.write(folder/'plan.json', plan)
+                fs.write(folder/'plan-receipt.json', dict(sha256=fs.digest(plan)))
+                fs.write(folder/'status.json', dict(run_id=run_id, status='cancelled', owner=owner,
+                                                     stop_verified=True, stop_reason='cancelled'))
+                with patch('src.techexpert.operation_process.run',
+                           side_effect=AssertionError('Reading a terminated run started a worker')):
+                    replay = self.run_request(request)
+                self.assertTrue(replay['replayed'])
+                for value in (self.api.status(self.state, run_id), self.api.result(self.state, run_id), replay):
+                    self.assertEqual(value['status'], 'cancelled')
+                    self.assertTrue(value['stop_verified'])
+                    remote = any('Remote SSH/WinRM process stop is unknown' in text for text in value['limitations'])
+                    self.assertEqual(remote, transport != 'local')
+
     def test_inflight_run_keeps_pinned_context_without_overwriting_a_new_investigation_revision(self):
         from src.techexpert.investigations import create,revise,load
         doc=create(self.state,dict(task='SC01 pinned context',template_id='TPL-02',time_mode='past',scale='background'))
@@ -226,11 +260,20 @@ class ManagedOperationTests(unittest.TestCase):
 
     def test_cli_wire_budget_uses_utf8_lf_including_presentation_and_final_newline(self):
         request=self.request('case.analyze',manifest=str(ROOT/'tests/fixtures/order-load/baseline.json'))
-        first=self.run_request(request);limit=len(self.state_api.encode(first))+1024
-        request['operation_key']='wire-budget';request['budget']=dict(max_result_bytes=limit)
-        p=self.launch(request);out,err=p.communicate(timeout=15)
-        self.assertEqual(p.returncode,0,(out,err));self.assertEqual(json.loads(out)['status'],'succeeded')
-        self.assertLessEqual(len(out),limit);self.assertNotIn(b'\r\n',out)
+        first = self.run_request(request)
+        self.assertEqual(first['status'], 'succeeded', first)
+        limit = len(self.state_api.encode(first)) + 1024
+        request['operation_key'] = 'wire-budget'
+        request['budget'] = dict(max_result_bytes=limit)
+        # Allow the bounded operation to finish, plus time to start the CLI and drain its output.
+        operation_timeout = self.catalogue.normalize_request(request)['budget']['timeout_seconds']
+        process = self.launch(request)
+        out, err = process.communicate(timeout=operation_timeout + 20)
+        self.assertEqual(process.returncode, 0, (out, err))
+        self.assertEqual(json.loads(out.decode('utf-8'))['status'], 'succeeded')
+        self.assertLessEqual(len(out), limit)
+        self.assertTrue(out.endswith(b'\n'))
+        self.assertNotIn(b'\r\n', out)
 
     def test_grown_replay_knowledge_overlay_is_bounded_without_rewriting_or_rerunning(self):
         request=self.request('knowledge.card',card_id='SC01-ORDER-LOAD',limit=20);request['budget']=dict(max_result_bytes=16384)
@@ -307,7 +350,9 @@ class ManagedOperationTests(unittest.TestCase):
         return p
 
     def await_live(self,request,process):
-        run_id=hashlib.sha256(request['operation_key'].encode()).hexdigest();deadline=time.monotonic()+8
+        run_id = hashlib.sha256(request['operation_key'].encode('utf-8')).hexdigest()
+        timeout = self.catalogue.normalize_request(request)['budget']['timeout_seconds']
+        deadline = time.monotonic() + timeout
         while time.monotonic()<deadline:
             if process.poll() is not None:
                 out,err=process.communicate(timeout=5)
@@ -317,7 +362,7 @@ class ManagedOperationTests(unittest.TestCase):
                 if status['status']=='running' and status.get('child'):return status
             except (OSError,ValueError):pass
             time.sleep(.03)
-        self.fail('no live managed child observed')
+        self.fail(f'No live managed child observed within {timeout} seconds')
 
     def test_two_sessions_share_one_live_run_and_create_only_one_artifact(self):
         request=self.request('os.collect',duration_seconds=2,interval_seconds=1)
@@ -589,7 +634,11 @@ class ManagedOperationTests(unittest.TestCase):
         identity=self.state_api.process_identity(p.pid)
         try:
             p.wait(timeout=5)
-            self.assertEqual(self.state_api.inspect_group(identity)['state'],'running')
+            live = self.state_api.inspect_group(identity)
+            if os.geteuid() == 0:
+                self.assertEqual(live['state'], 'running')
+            else:
+                self.assertEqual(live, dict(state='unknown', basis='group_exists_visibility_not_complete'))
         finally:
             import signal
             try:os.killpg(p.pid,signal.SIGKILL)

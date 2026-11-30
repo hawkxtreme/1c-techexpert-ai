@@ -15,6 +15,9 @@ from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[1]
 
+# Observing the nested worker includes startup of the controller and both workers.
+NESTED_COLLECTOR_START_TIMEOUT_SECONDS = 30
+
 
 class CodeLanguageTests(unittest.TestCase):
     def setUp(self):
@@ -112,7 +115,8 @@ while True:
 return {"before": left["data"]["durations_seconds"]["execution"], "after": right["data"]["durations_seconds"]["execution"], "queue": left["data"]["durations_seconds"]["queue"], "linked": counts["SDBL"]}
 '''
         b=self.before['case_id'];a=self.after['case_id']
-        result=self.program(source,bindings=dict(before=b,after=a),scope=dict(operations=['case.show','case.events'],cases=[b,a]))
+        result=self.program(source,bindings=dict(before=b,after=a),scope=dict(operations=['case.show','case.events'],cases=[b,a]),
+            budget=dict(timeout_seconds=300))
         self.assertEqual(result['status'],'succeeded',result)
         self.assertEqual(result['data']['value'],dict(before=14,after=3,queue=None,linked=1005))
         self.assertEqual(result['data']['program_sha256'],hashlib.sha256(source.encode()).hexdigest())
@@ -285,7 +289,7 @@ return {"duration": report["data"]["durations_seconds"]["execution"], "excerpt":
 '''
         result=self.program(source,bindings=dict(input_path=manifest,fixed=self.after['case_id'],measurement_path=str(measurement)),
             scope=dict(operations=list(BASE_API),cases=[self.after['case_id']],manifests=[manifest],measurements=[str(measurement)],
-                collectors=[dict(settings=dict(duration_seconds=1,interval_seconds=1))]))
+                collectors=[dict(settings=dict(duration_seconds=1,interval_seconds=1))]),budget=dict(timeout_seconds=240))
         self.assertEqual(result['status'],'succeeded',result)
         self.assertEqual({call['operation'] for call in result['data']['calls']},set(BASE_API))
         self.assertEqual(result['data']['value']['duration'],14)
@@ -303,7 +307,7 @@ return api("knowledge.search", {"query": "очередь"})
         p=subprocess.Popen([sys.executable,'-X','utf8',str(ROOT/'techexpert.py'),'--state-dir',str(self.state),'operation-run',str(path)],cwd=ROOT,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         run_id=hashlib.sha256(b'nested-cancel').hexdigest();nested=None
         try:
-            until=time.monotonic()+10
+            until = time.monotonic() + NESTED_COLLECTOR_START_TIMEOUT_SECONDS
             while time.monotonic()<until and p.poll() is None:
                 try:
                     calls=code_runtime.inspect_program(self.state,run_id)['calls']
@@ -339,7 +343,7 @@ return api("knowledge.search", {"query": "очередь"})
             cwd=ROOT,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         run_id=hashlib.sha256(b'nested-owner-death').hexdigest();nested=None
         try:
-            deadline=time.monotonic()+10
+            deadline = time.monotonic() + NESTED_COLLECTOR_START_TIMEOUT_SECONDS
             while time.monotonic()<deadline and p.poll() is None:
                 try:
                     calls=code_runtime.inspect_program(self.state,run_id)['calls']

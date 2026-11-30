@@ -62,6 +62,26 @@ class KnowledgeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'revision'):
             self.api.search('замедление', offset=1, expected_knowledge_digest='0'*64)
 
+    def test_postgresql_cards_cover_verified_releases_with_matching_documentation(self):
+        queries = {
+            'KB-PG-VISIBILITY': 'PostgreSQL pg_stat_activity видимость запросов NULL',
+            'KB-PG-HISTORY': 'PostgreSQL pg_stat_statements stats_reset история',
+        }
+        environment = dict(database_mode='server', dbms_engine='postgresql')
+        for card_id, query in queries.items():
+            for version in ('16.15', '16.16'):
+                with self.subTest(card=card_id, version=version):
+                    result = self.api.search(query, environment=dict(environment, dbms_version=version), limit=10)
+                    selected = next(row for row in result['matches'] if row['id'] == card_id)
+                    self.assertEqual(selected['applicability_check']['status'], 'matches_reported_environment')
+                    self.assertTrue(selected['sources'])
+                    for source in selected['sources']:
+                        self.assertEqual(source['version'], '16')
+                        self.assertTrue(urlsplit(source['url']).path.startswith('/docs/16/'))
+            result = self.api.search(query, environment=dict(environment, dbms_version='17.0'), limit=10)
+            excluded = next(row for row in result['excluded_matches'] if row['id'] == card_id)
+            self.assertEqual(excluded['applicability_check']['status'], 'outside_recorded_scope')
+
     def test_tj_event_cards_use_declared_events_and_link_their_claims(self):
         environment = dict(database_mode='file', platform_version='8.3.27.1989')
         result = self.api.search('Границы фонового задания и SDBL', events=['sesn'],
@@ -83,6 +103,43 @@ class KnowledgeTests(unittest.TestCase):
                             for source in supporting))
         with self.assertRaisesRegex(ValueError, 'revision changed'):
             self.api.get_card(selected['id'], expected_knowledge_digest='0'*64)
+
+    def test_bundled_sources_have_material_provenance(self):
+        library = self.api.load_library()
+        for source in library['sources'].values():
+            with self.subTest(source=source['id']):
+                self.assertTrue(source['title'])
+                self.assertIn('date', source)
+                self.assertIn('version', source)
+                self.assertEqual(source['material_type'], 'text')
+                self.assertTrue(source['rights_checked_at'])
+                self.assertTrue(source['rights']['attribution'])
+                self.assertEqual(source['rights']['status'], 'link_only')
+
+    def test_material_records_keep_separate_rights_at_the_same_url(self):
+        common = dict(title='Synthetic material', publisher='Author', date=None, version=None,
+                      url='https://example.test/material', checked_at='2026-11-25', rights_checked_at='2026-11-25',
+                      storage='url_only')
+        text = dict(common, id='text', material_type='text',
+                    rights=dict(status='link_only', basis='Reference only', attribution='Author', allowed_actions=['retain_source_url']))
+        code = dict(common, id='code', material_type='code',
+                    rights=dict(status='excluded', basis='Code permission unknown', attribution='Author', allowed_actions=[]))
+        with tempfile.TemporaryDirectory() as temp:
+            index = Path(temp) / 'index.json'
+            document = dict(schema_version=2, revision='fixture', sources=[text, code], cards=[])
+            index.write_text(json.dumps(document), encoding='utf-8')
+            sources = self.api.load_library(index.parent)['sources']
+            self.assertEqual(sources['text']['rights']['status'], 'link_only')
+            self.assertEqual(sources['code']['rights']['status'], 'excluded')
+            text['rights_checked_at'] = '2026-02-30'
+            index.write_text(json.dumps(document), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'rights_checked_at'):
+                self.api.load_library(index.parent)
+            text['rights_checked_at'] = '2026-11-25'
+            text['rights']['status'] = 'allowed_with_conditions'
+            index.write_text(json.dumps(document), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'conditions URL'):
+                self.api.load_library(index.parent)
 
     def test_changed_catalogue_revision_includes_metadata_and_invalid_paths_are_rejected(self):
         with tempfile.TemporaryDirectory() as temp:

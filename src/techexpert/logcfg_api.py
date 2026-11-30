@@ -10,7 +10,8 @@ OPERATIONS=('logcfg.prepare','logcfg.rollback_plan')
 def arguments(cap):
     return dict(current_file=cap.FILE,current_absent=dict(type='boolean',default=False),node=cap.string(256),
         os=cap.string(16,enum=['windows','linux']),mode=cap.string(16,enum=['file','server']),
-        process=cap.string(16,enum=['client','terminal','web','rphost','rmngr','ragent']),platform_version=cap.string(32,enum=['8.3.27.1989']),
+        process=cap.string(16,enum=['client','terminal','web','rphost','rmngr','ragent']),platform_version=cap.string(32,enum=list(logcfg.PROFILES)),
+        infobase=cap.string(256),
         config_path=cap.FILE,log_location=cap.FILE,events=dict(type='array',items=cap.string(32,enum=list(logcfg.EVENTS)),minItems=1,maxItems=len(logcfg.EVENTS)),
         history_hours=cap.integer(1,168,1),duration_seconds=cap.integer(1,604800,300),max_bytes=cap.integer(16384,1024**3,16*1024**2),purpose=cap.string())
 

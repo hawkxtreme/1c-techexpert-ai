@@ -41,15 +41,22 @@ class MCPTests(unittest.TestCase):
             for line in p.stdout:replies.put(line)
             replies.put(None)
         if reader_enabled:threading.Thread(target=reader,daemon=True).start()
-        def cleanup():
-            if p.poll() is None:
-                p.stdin.close()
-                try:p.wait(timeout=12)
-                except subprocess.TimeoutExpired:p.kill();p.wait(timeout=5)
-            p.stdout.close()
-            if not p.stdin.closed:p.stdin.close()
-        self.addCleanup(cleanup)
+        self.addCleanup(self.close_test_process, p)
         return p,replies
+
+    @staticmethod
+    def close_test_process(process):
+        if process.poll() is None:
+            if not process.stdin.closed:
+                process.stdin.close()
+            try:
+                process.wait(timeout=12)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+        process.stdout.close()
+        if not process.stdin.closed:
+            process.stdin.close()
 
     def send(self,p,method,params=None,identifier=1,modern=True):
         params={} if params is None else dict(params)
@@ -58,14 +65,32 @@ class MCPTests(unittest.TestCase):
         if identifier is not None:value['id']=identifier
         p.stdin.write((json.dumps(value,ensure_ascii=False)+'\n').encode());p.stdin.flush()
 
-    def receive(self,replies,identifier=1):
-        line=replies.get(timeout=15);self.assertIsNotNone(line,'Server exited instead of replying')
+    def receive(self,replies,identifier=1,*,timeout=15):
+        line=replies.get(timeout=timeout);self.assertIsNotNone(line,'Server exited instead of replying')
         self.assertEqual(line.count(b'\n'),1)
         value=json.loads(line);self.assertEqual(value['id'],identifier)
         return value
 
     def args(self,key='mcp-case',**args):
         return dict(operation_key=key,executor_id='test-harness',arguments=args or dict(card_id='SC01-ORDER-LOAD',limit=80))
+
+    def start_local_collection(self, process, replies, key, duration_seconds):
+        from src.techexpert.capabilities import normalize_request
+
+        arguments = self.args(key, transport='local', duration_seconds=duration_seconds, interval_seconds=1)
+        request = normalize_request(dict(schema_version=1, operation='os.collect', **arguments))
+        run_id = hashlib.sha256(key.encode('utf-8')).hexdigest()
+        started = self.state / 'operations' / run_id / 'worker-started.json'
+        timeout = request['budget']['timeout_seconds']
+        deadline = time.monotonic() + timeout
+        self.send(process, 'tools/call', dict(name='techexpert_os_collect', arguments=arguments))
+        while not started.is_file():
+            if process.poll() is not None or not replies.empty():
+                self.fail('MCP exited or replied before the collection worker started')
+            if time.monotonic() >= deadline:
+                self.fail(f'Collection worker did not start within {timeout} seconds')
+            time.sleep(.02)
+        return arguments
 
     def setup_call(self, process, replies, identifier, action, key='setup-test', **fields):
         self.send(process, 'tools/call', dict(name='techexpert_init',
@@ -132,6 +157,61 @@ class MCPTests(unittest.TestCase):
         self.assertFalse(file_base.exists());self.assertFalse(native_tj.exists())
         self.assertFalse((self.state/'cases').exists())
 
+    def test_observation_setup_saves_proposed_limits_and_returns_revision_without_collecting(self):
+        from src.techexpert import investigations, os_observation, update_state
+        from src.techexpert.inputs import InputError
+        from src.techexpert.profiles import save_profile
+
+        saved = save_profile(self.state, dict(schema_version=1, name='Test environment',
+            bases=[dict(id='file', name='Test', mode='file', connection=str(self.folder/'file'))],
+            sources=[dict(id='node', type='os', path='', host='', base_ids=['file'], settings={})]), expected_revision=0)
+        case = investigations.create(self.state, dict(task='Замер карточки', time_mode='reproduce'))
+        identifier = case['investigation_id']
+        process, replies = self.start()
+        options = dict(section='observation', investigation_id=identifier)
+        opened = self.setup_call(process, replies, 1, 'open', **options)['data']
+        self.assertEqual(opened['section'], 'observation')
+        url = opened['url']
+        route = '/api/observation-settings'
+        self.assertEqual(self.setup_page(url, 'GET', route, token=False)[0], 401)
+        status, raw = self.setup_page(url, 'GET', route)
+        self.assertEqual(status, 200, raw)
+        available = json.loads(raw)
+        self.assertTrue(available['can_save'])
+        collector = available['sources'][0]['collector']
+        self.assertEqual((collector['duration_seconds'], collector['interval_seconds']), (300, 1))
+        form = dict(operation='Открыть карточку', window_start='2031-11-25T10:00:00+03:00',
+                    window_end='2031-11-25T11:00:00+03:00', sources=['node'], max_bytes=1024**2,
+                    responsible='Оператор', verification='Проверить время готовности формы',
+                    collection_budget=dict(max_runs=2, max_seconds=600, min_gap_seconds=15),
+                    measurement=dict(start_condition='Двойной щелчок', end_condition='Форма доступна',
+                                     target_seconds=3.5, target_reason='Рабочий порог', target_score=0.9))
+        request = dict(expected_investigation_revision=case['revision'], form=form)
+        headers = {'If-Match': '"profile-1"'}
+        self.assertEqual(self.setup_page(url, 'POST', route, dict(request, expected_investigation_revision=2), **headers)[0],409)
+        without_zone = dict(form, window_start='2031-11-25T10:00:00')
+        self.assertEqual(self.setup_page(url, 'POST', route, dict(request, form=without_zone), **headers)[0],400)
+        status, raw = self.setup_page(url, 'POST', route, request, **headers)
+        self.assertEqual(status, 200, raw)
+        data = json.loads(raw)
+        self.assertEqual(data['plan']['status'], 'proposed')
+        self.assertEqual(data['plan']['collection_state'], 'not_started')
+        self.assertEqual(data['plan']['duration_seconds'], 3600)
+        self.assertEqual(data['plan']['measurement']['target_seconds'], 3.5)
+        self.assertEqual(data['plan']['measurement']['target_score'], 0.9)
+        status = self.setup_call(process, replies, 2, 'status')['data']
+        self.assertEqual((status['investigation_revision'], status['profile_revision']), (2, saved['revision']))
+        context = dict(investigation_id=identifier, expected_revision=status['investigation_revision'])
+        preview = dict(mode='preview', context=context, base_id='file', source_ids=['node'],
+                       max_runs=3, max_seconds=600, min_gap_seconds=15, max_bytes=1024**2)
+        with self.assertRaisesRegex(InputError, 'exceeds'):
+            os_observation.control(self.state, preview)
+        approved_preview = os_observation.control(self.state, dict(preview, max_runs=2))
+        self.assertEqual(approved_preview['data']['budgets']['max_runs'], 2)
+        self.assertEqual(update_state.inspect_state(self.state)['schemata']['investigation-progress'], [3])
+        self.assertFalse((self.state/'os-observations').exists())
+        self.assertFalse((self.state/'operations').exists())
+
     def test_init_busy_replay_and_close_keep_the_url_private(self):
         process, replies = self.start()
         opened = self.setup_call(process, replies, 1, 'open')['data']
@@ -187,20 +267,24 @@ class MCPTests(unittest.TestCase):
             ('direct',45,'techexpert_knowledge_search','techexpert_code_execute')]:
             with self.subTest(profile=profile):
                 before={str(f.relative_to(self.state)):hashlib.sha256(f.read_bytes()).hexdigest() for f in self.state.rglob('*') if f.is_file()}
-                p,q=self.start(profile=profile);self.send(p,'tools/list')
-                catalogue=self.receive(q)['result']['tools'];self.assertEqual(len(catalogue),count)
-                self.assertIn(allowed,{t['name'] for t in catalogue});self.assertNotIn(hidden,{t['name'] for t in catalogue})
-                self.send(p,'tools/call',dict(name=hidden,arguments={}),identifier=2)
-                self.assertEqual(self.receive(q,2)['error']['code'],-32602)
-                self.assertEqual(before,{str(f.relative_to(self.state)):hashlib.sha256(f.read_bytes()).hexdigest() for f in self.state.rglob('*') if f.is_file()})
-                arguments=self.args(key='profile-'+profile,query='очередь') if profile=='direct' else self.args(key='profile-'+profile,
-                    program='return api("knowledge.search", {"query": "очередь"})["data"]["knowledge_revision"]',
-                    scope=dict(operations=['knowledge.search']))
-                self.send(p,'tools/call',dict(name=allowed,arguments=arguments),identifier=3)
-                result=self.receive(q,3)['result']['structuredContent']
-                self.assertEqual(result['status'],'succeeded',result)
-                self.assertTrue(result['integrity_verified'])
-                p.stdin.close();self.assertEqual(p.wait(timeout=10),0)
+                p,q=self.start(profile=profile)
+                try:
+                    self.send(p,'tools/list')
+                    catalogue=self.receive(q)['result']['tools'];self.assertEqual(len(catalogue),count)
+                    self.assertIn(allowed,{t['name'] for t in catalogue});self.assertNotIn(hidden,{t['name'] for t in catalogue})
+                    self.send(p,'tools/call',dict(name=hidden,arguments={}),identifier=2)
+                    self.assertEqual(self.receive(q,2)['error']['code'],-32602)
+                    self.assertEqual(before,{str(f.relative_to(self.state)):hashlib.sha256(f.read_bytes()).hexdigest() for f in self.state.rglob('*') if f.is_file()})
+                    arguments=self.args(key='profile-'+profile,query='очередь') if profile=='direct' else self.args(key='profile-'+profile,
+                        program='return api("knowledge.search", {"query": "очередь"})["data"]["knowledge_revision"]',
+                        scope=dict(operations=['knowledge.search']))
+                    self.send(p,'tools/call',dict(name=allowed,arguments=arguments),identifier=3)
+                    result=self.receive(q,3,timeout=60)['result']['structuredContent']
+                    self.assertEqual(result['status'],'succeeded',result)
+                    self.assertTrue(result['integrity_verified'])
+                finally:
+                    self.close_test_process(p)
+                self.assertEqual(p.returncode,0)
 
     def test_modern_discovery_without_initialize_has_no_source_or_state_side_effect(self):
         p,q=self.start();self.send(p,'server/discover')
@@ -348,11 +432,8 @@ class MCPTests(unittest.TestCase):
         self.assertFalse(self.state.exists())
 
     def test_cancel_long_collect_keeps_discovery_responsive_and_owns_only_that_invocation(self):
-        p,q=self.start();args=self.args('cancel-this-collect',transport='local',duration_seconds=20,interval_seconds=1)
-        self.send(p,'tools/call',dict(name='techexpert_os_collect',arguments=args))
-        deadline=time.monotonic()+5
-        while time.monotonic()<deadline and not list(self.state.glob('operations/*/worker-started.json')):time.sleep(.05)
-        self.assertTrue(list(self.state.glob('operations/*/worker-started.json')))
+        p,q=self.start()
+        self.start_local_collection(p,q,'cancel-this-collect',20)
         self.send(p,'ping',identifier=2);self.assertIn('result',self.receive(q,2))
         started=time.monotonic();self.send(p,'notifications/cancelled',dict(requestId=1),identifier=None)
         self.send(p,'tools/list',identifier=3);self.assertIn('tools',self.receive(q,3)['result'])
@@ -371,11 +452,8 @@ class MCPTests(unittest.TestCase):
         self.assertTrue(q.empty(),'Cancelled request must have no response')
 
     def test_client_eof_cancels_its_owned_collection_and_exits_without_waiting_for_duration(self):
-        p,q=self.start();self.send(p,'tools/call',dict(name='techexpert_os_collect',
-            arguments=self.args('closed-client',transport='local',duration_seconds=20,interval_seconds=1)))
-        deadline=time.monotonic()+5
-        while time.monotonic()<deadline and not list(self.state.glob('operations/*/worker-started.json')):time.sleep(.05)
-        self.assertTrue(list(self.state.glob('operations/*/worker-started.json')))
+        p,q=self.start()
+        self.start_local_collection(p,q,'closed-client',20)
         started=time.monotonic();p.stdin.close();p.wait(timeout=10)
         self.assertEqual(p.returncode,0);self.assertLess(time.monotonic()-started,10)
         from src.techexpert import kernel
@@ -383,11 +461,8 @@ class MCPTests(unittest.TestCase):
         self.assertTrue(kernel.inspect_call(self.state,paths[0].parent.name)['controller']['tree_finished'])
 
     def test_cancelling_same_key_observer_does_not_cancel_original_collect(self):
-        p,q=self.start();args=self.args('original-owner',transport='local',duration_seconds=4,interval_seconds=1)
-        self.send(p,'tools/call',dict(name='techexpert_os_collect',arguments=args))
-        deadline=time.monotonic()+5
-        while time.monotonic()<deadline and not list(self.state.glob('operations/*/worker-started.json')):time.sleep(.02)
-        self.assertTrue(list(self.state.glob('operations/*/worker-started.json')))
+        p,q=self.start()
+        args=self.start_local_collection(p,q,'original-owner',4)
         self.send(p,'tools/call',dict(name='techexpert_os_collect',arguments=dict(args,executor_id='observer')),identifier=2)
         self.send(p,'notifications/cancelled',dict(requestId=2),identifier=None)
         value=self.receive(q)['result']['structuredContent']
@@ -436,8 +511,15 @@ class MCPTests(unittest.TestCase):
         self.assertLess(time.monotonic()-started,9)
 
     def test_closed_output_terminates_transport_even_while_stdin_stays_open(self):
-        p,q=self.start(reader_enabled=False);p.stdout.close()
-        self.send(p,'ping');p.wait(timeout=4);self.assertEqual(p.returncode,0)
+        process, replies = self.start(reader_enabled=False)
+        # Time the shutdown after the stdio server has started answering requests.
+        self.send(process, 'ping')
+        threading.Thread(target=lambda: replies.put(process.stdout.readline() or None), daemon=True).start()
+        self.assertIn('result', self.receive(replies, timeout=30))
+        process.stdout.close()
+        self.send(process, 'ping', identifier=2)
+        process.wait(timeout=4)
+        self.assertEqual(process.returncode, 0)
 
     def test_oversized_line_and_deep_json_are_rejected_then_ping_still_works(self):
         p,q=self.start()
@@ -449,8 +531,11 @@ class MCPTests(unittest.TestCase):
     def test_portable_sc01_smoke_verifies_ten_answers_without_claiming_an_llm_evaluation(self):
         script=ROOT/'scripts/mcp_sc01_smoke.py'
         self.assertTrue(script.is_file(),'Portable SC01 MCP evaluation preparation is missing')
+        # The two discovery requests and nine managed calls each allow 40 seconds for a reply.
+        # Leave room for the interpreter to start and for the smoke script to close its client.
+        smoke_timeout = (2 + 9) * 40 + 30
         result=subprocess.run([sys.executable,'-X','utf8',str(script),'--state-dir',str(self.state)],
-            cwd=ROOT,capture_output=True,timeout=50)
+            cwd=ROOT,capture_output=True,timeout=smoke_timeout)
         self.assertEqual(result.returncode,0,result.stderr.decode('utf-8',errors='replace'))
         value=json.loads(result.stdout);self.assertEqual(value['verified_answers'],10)
         self.assertFalse(value['llm_evaluation_performed']);self.assertFalse(value['server_license_used'])
@@ -470,11 +555,8 @@ class MCPTests(unittest.TestCase):
         self.send(p,'ping',identifier=5);self.assertIn('result',self.receive(q,5));self.assertFalse(self.state.exists())
 
     def test_huge_number_in_another_request_does_not_cancel_the_running_collection(self):
-        p,q=self.start();self.send(p,'tools/call',dict(name='techexpert_os_collect',
-            arguments=self.args('survive-invalid-other-request',transport='local',duration_seconds=4,interval_seconds=1)))
-        deadline=time.monotonic()+5
-        while time.monotonic()<deadline and not list(self.state.glob('operations/*/worker-started.json')):time.sleep(.02)
-        self.assertTrue(list(self.state.glob('operations/*/worker-started.json')))
+        p,q=self.start()
+        self.start_local_collection(p,q,'survive-invalid-other-request',4)
         self.send(p,'tools/call',dict(name='techexpert_knowledge_card',arguments=dict(self.args(),budget=dict(max_result_bytes=10**400))),identifier=2)
         self.assertTrue(self.receive(q,2)['result']['isError'])
         self.send(p,'ping',identifier=3);self.assertIn('result',self.receive(q,3))

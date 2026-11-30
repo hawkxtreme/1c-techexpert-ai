@@ -91,17 +91,27 @@ def open_verified_snapshot(path,expected_sha256,*,expected_size=None,max_bytes=M
         finally:reader.verify()
 
 
+def _no_json_constant(value):
+    raise InputError(f'invalid JSON number: {value}')
+
+
+def _unique_json_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise InputError('duplicate JSON property')
+        result[key] = value
+    return result
+
+
 def json_value(data, *, reject_duplicates=False):
-    def no_constant(value):
-        raise InputError(f'invalid JSON number: {value}')
-    def unique_keys(pairs):
-        result = {}
-        for key, value in pairs:
-            if key in result:
-                raise InputError('duplicate JSON property')
-            result[key] = value
-        return result
-    return json.loads(data, parse_constant=no_constant, object_pairs_hook=unique_keys if reject_duplicates else None)
+    return json.loads(data, parse_constant=_no_json_constant,
+                      object_pairs_hook=_unique_json_keys if reject_duplicates else None)
+
+
+def json_decoder(*, reject_duplicates=False):
+    return json.JSONDecoder(parse_constant=_no_json_constant,
+                            object_pairs_hook=_unique_json_keys if reject_duplicates else None)
 
 
 def runtime_profile(spec):
@@ -297,7 +307,19 @@ def load_manifest(path, *, tolerant_sources=False, reference_sha256=None, refere
             attempt['availability']='access_denied' if isinstance(exc,PermissionError) else 'read_error'
             limits.append(dict(code='source_unavailable',source=source_id,detail=str(exc)))
             continue
-        identity = os.path.normcase(str(source_path))
+        identity_path = source_path
+        if (os.name == 'nt' and len(specs) > 1 and saved is None
+                and read_mode == 'tj-prefix-v1' and '..' not in source_path.parts):
+            from .input_files import chain
+            try:
+                ancestry = chain(source_path)
+                resolved_path = source_path.resolve(strict=True)
+                if chain(source_path) == ancestry:
+                    identity_path = resolved_path
+            except (OSError, InputError, RuntimeError):
+                # The capture checks the original spelling and classifies its errors.
+                pass
+        identity = os.path.normcase(str(identity_path))
         interpretation = (spec['format'], profile, job_profile, context,collection,read_mode,spec.get('external_window'))
         if identity in seen:
             if seen[identity] != interpretation:

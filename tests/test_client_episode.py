@@ -25,6 +25,22 @@ def document(origin='testpilot'):
         issues=[])
 
 
+def form_episode():
+    trace=document()
+    trace['schema_version']=2
+    trace['action'].update(label='Write the selected document',ready=None)
+    trace['form_observation']=dict(
+        baseline=dict(at='2026-11-18T09:00:01+03:00',status='observed',settings_sha256='a'*64,items=[
+            dict(slot='f1',form_name='Документ.Sales.Форма.Документ'),
+            dict(slot='f2',form_name='Документ.Sales.Форма.Список')]),
+        selection=['f1','f2'],
+        ready=[
+            dict(slot='f1',at='2026-11-18T09:00:02.400+03:00',elapsed_ns=400_000_000,predicate='expected_state'),
+            dict(slot='f2',at='2026-11-18T09:00:02.900+03:00',elapsed_ns=900_000_000,predicate='readable'),
+        ])
+    return trace
+
+
 class ClientEpisodeTests(unittest.TestCase):
     def setUp(self):
         self.assertIsNotNone(importlib.util.find_spec('src.techexpert.client_episode'),'Client evidence import is missing')
@@ -95,6 +111,37 @@ class ClientEpisodeTests(unittest.TestCase):
             folder=artifact_folder(root/'state',report['artifact_id'])
             self.assertEqual((folder/'sources/s1.bin').read_bytes(),raw)
             self.assertEqual(report['result']['session_identity_basis'],'provided_trace')
+
+    def test_form_probes_measure_selected_readiness_without_assigning_refresh_time(self):
+        trace=form_episode()
+        report=self.api.summarize(trace,basis='provided_trace')
+        self.assertEqual(report['profile'],'client-episode-v2')
+        self.assertEqual(report['status'],'observed')
+        self.assertEqual(report['durations_seconds']['selected_forms_ready'],.9)
+        self.assertEqual(report['durations_seconds']['tool_response'],.135)
+        self.assertIsNone(report['durations_seconds']['refresh'])
+        self.assertIsNone(report['durations_seconds']['application_write'])
+        self.assertEqual(report['form_observation']['missing'],[])
+        self.assertEqual(report['form_observation']['ready'][0]['predicate'],'expected_state')
+        trace['form_observation']['ready'].pop()
+        report=self.api.summarize(trace,basis='provided_trace')
+        self.assertEqual(report['status'],'partial')
+        self.assertEqual(report['form_observation']['missing'],['f2'])
+        self.assertIsNone(report['durations_seconds']['selected_forms_ready'])
+
+    def test_form_probes_require_the_same_selected_slots_and_post_response_sequence(self):
+        for change in (
+            lambda data: data['baseline'].update(at='2026-11-18T09:00:03+03:00'),
+            lambda data: data['selection'].append('f3'),
+            lambda data: data['ready'][1].update(slot='f1'),
+            lambda data: data['ready'][0].update(elapsed_ns=1),
+            lambda data: data['ready'][1].update(at=data['baseline']['at']),
+            lambda data: data['ready'][0].update(predicate='refresh_cause'),
+        ):
+            trace=form_episode()
+            change(trace['form_observation'])
+            with self.subTest(change=change),self.assertRaises(InputError):
+                self.api.summarize(trace,basis='provided_trace')
 
 
 if __name__=='__main__':unittest.main()

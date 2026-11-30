@@ -191,13 +191,16 @@ def _staged(state, release_id):
                 investigation_task_schemas=archive['investigation_task_schemas'],
                 os_observation_schemas=archive['os_observation_schemas'],
                 jr_lgd_schemas=archive['jr_lgd_schemas'],
+                native_journal_schemas=archive['native_journal_schemas'],
                 fix_verification_schemas=archive['fix_verification_schemas'],
                 apdex_preparation_schemas=archive['apdex_preparation_schemas'],
                 tj_reference_schemas=archive['tj_reference_schemas'],
                 tj_json_schemas=archive['tj_json_schemas'],
                 context_disclosure_schemas=archive['context_disclosure_schemas'],
                 context_intake_schemas=archive['context_intake_schemas'],
-                context_program_schemas=archive['context_program_schemas'])
+                context_program_schemas=archive['context_program_schemas'],
+                gui_draft_schemas=archive['gui_draft_schemas'],
+                profile_source_type_schemas=archive['profile_source_type_schemas'])
 
 
 def _supports(package, observed):
@@ -210,13 +213,16 @@ def _supports(package, observed):
                     investigation_task_schemas=package['investigation_task_schemas'],
                     os_observation_schemas=package['os_observation_schemas'],
                     jr_lgd_schemas=package['jr_lgd_schemas'],
+                    native_journal_schemas=package['native_journal_schemas'],
                     fix_verification_schemas=package['fix_verification_schemas'],
                     apdex_preparation_schemas=package['apdex_preparation_schemas'],
                     tj_reference_schemas=package['tj_reference_schemas'],
                     tj_json_schemas=package['tj_json_schemas'],
                     context_disclosure_schemas=package['context_disclosure_schemas'],
                     context_intake_schemas=package['context_intake_schemas'],
-                    context_program_schemas=package['context_program_schemas'])
+                    context_program_schemas=package['context_program_schemas'],
+                    gui_draft_schemas=package['gui_draft_schemas'],
+                    profile_source_type_schemas=package['profile_source_type_schemas'])
 
 
 def _presentation(state, record):

@@ -7,7 +7,7 @@ class SourceHelpTests(unittest.TestCase):
         self.assertIsNotNone(importlib.util.find_spec('src.techexpert.source_help'),'bundled source preparation help is missing')
         api=importlib.import_module('src.techexpert.source_help')
         help=api.catalogue()
-        self.assertEqual(set(help['sources']),{'tj','jr','source','sql','os','rac'})
+        self.assertEqual(set(help['sources']),{'tj','jr','source','sql','os','rac','client','apdex'})
         for kind,item in help['sources'].items():
             with self.subTest(kind=kind):
                 for key in ('purpose','expected_format','example','rights','agent_actions'):self.assertTrue(item[key])

@@ -112,14 +112,33 @@ def _save_investigation(state, plan, selection):
         return _result(saved, identifier=identifier, revision=revised['revision'], current_updated=updated)
 
 
-def apply(state, plan, *, expected_sha256):
-    state = fs.safe(state)
+def _verify_plan(state, plan, expected_sha256):
     if type(plan) is not dict or set(plan) != _PLAN or type(plan['schema_version']) is not int or plan['schema_version'] != 1:
         raise InputError('invalid profile setup plan')
     if fs.digest(plan) != expected_sha256:
         raise InputError('profile setup plan changed; review the preview again')
     selection = plan['selection']
     _validate_selection(state, selection)
+    return selection
+
+
+def check(state, plan, *, expected_sha256, source_id, base_id=None, query=None, window=None):
+    """Observe one source from the reviewed preview without saving it."""
+    from .setup_profile import check_source
+
+    state = fs.safe(state)
+    selection = _verify_plan(state, plan, expected_sha256)
+    _, _, scope = _require_selection(state, selection)
+    if scope != plan['scope']:
+        raise InputError('profile setup scope differs from the review')
+    result = check_source(state, profiles.validate_profile(plan['profile']), source_id,
+                          base_id=base_id, query=query, window=window)
+    return dict(result, source_id=source_id, base_id=base_id, saved=False)
+
+
+def apply(state, plan, *, expected_sha256):
+    state = fs.safe(state)
+    selection = _verify_plan(state, plan, expected_sha256)
     if selection['investigation_id'] is not None:
         return _save_investigation(state, plan, selection)
     _, _, scope = _require_selection(state, selection)

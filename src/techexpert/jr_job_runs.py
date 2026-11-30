@@ -10,7 +10,8 @@ from .inputs import InputError
 
 
 VIEW = 'jr-job-runs'
-READER_CAPABILITY = 10
+PAIR_VIEW = 'jr-job-marker-pairs'
+READER_CAPABILITIES = {VIEW: 10, PAIR_VIEW: 16}
 SESSION_START = '_$Session$_.Start'
 SESSION_FINISH = '_$Session$_.Finish'
 JOB_START = '_$Job$_.Start'
@@ -20,6 +21,8 @@ EVENTS = (*SESSION_EVENTS, JOB_START, *JOB_FINISH)
 PART_NAME = re.compile(r'[0-9]{14}\.lgp', re.IGNORECASE)
 POSITIVE = re.compile(r'[1-9][0-9]{0,19}')
 JOB_PREFIX = '_$Job$_.'
+OBSERVED_PAIR = 'observed_marker_pair'
+PAIR_STATUSES = ('paired_markers', OBSERVED_PAIR)
 
 
 def _event(row, sqlite):
@@ -91,7 +94,7 @@ def _times(rows):
 
 
 def _pair_status(opened, closed, start, finish, sqlite, duplicate_sources):
-    members = {row['source'] for row in (opened,start,finish,closed)}
+    members = {row['source'] for row in (opened,start,finish,closed) if row is not None}
     if members & duplicate_sources:
         return 'duplicate_part_bytes'
     if not sqlite and len(members)!=1:
@@ -99,7 +102,7 @@ def _pair_status(opened, closed, start, finish, sqlite, duplicate_sources):
     connection = start.get('connection')
     if (type(connection) is not str or not POSITIVE.fullmatch(connection)
             or finish.get('connection')!=connection
-            or any(row.get('connection') not in (None,'0',connection) for row in (opened,closed))):
+            or any(row is not None and row.get('connection') not in (None,'0',connection) for row in (opened,closed))):
         return 'connection_unverified'
     label = _label(start,sqlite)
     if label is None or _label(finish,sqlite)!=label:
@@ -107,11 +110,11 @@ def _pair_status(opened, closed, start, finish, sqlite, duplicate_sources):
     return 'paired_markers'
 
 
-def _jobs(opened, closed, markers, sqlite, parse_status, duplicate_sources):
+def _jobs(opened, closed, markers, sqlite, pairing_fields_readable, duplicate_sources):
     reason = None
     if opened is None or closed is None:
         reason = 'session_boundary_missing'
-    elif parse_status!='parsed':
+    elif not pairing_fields_readable:
         reason = 'journal_parse_partial'
     else:
         ordered_times = _times([opened,*(row for _,row in markers),closed])
@@ -133,9 +136,30 @@ def _jobs(opened, closed, markers, sqlite, parse_status, duplicate_sources):
         yield _only(markers[-1][1],JOB_START,'unpaired_marker',opened,closed)
 
 
-def _series(result, source_hashes):
+def _observed_pair(closed, markers, sqlite, pairing_fields_readable, duplicate_sources):
+    if sqlite or closed is None or not pairing_fields_readable or len(markers)!=2:
+        return None
+    (first,start),(last,finish) = markers
+    if first!=JOB_START or last not in JOB_FINISH:
+        return None
+    times = _times((start,finish,closed))
+    if not times or not times[0]<=times[1]<=times[2]:
+        return None
+    if _pair_status(None,closed,start,finish,sqlite,duplicate_sources)!='paired_markers':
+        return None
+    return OBSERVED_PAIR,None,closed,start,finish,None
+
+
+def _series(result, source_hashes, *, include_observed=False):
     sqlite = result['profile']==native_jr.lgd.PROFILE
     rows = result['records']
+    issues = result['issues']
+    # Referenced conflicts also emit an unresolved_dictionary_references issue.
+    only_unreferenced_metadata = not sqlite and bool(issues) and all(
+        issue['code']=='ambiguous_dictionary' and issue.get('dictionary_tag')=='5'
+        for issue in issues
+    )
+    pairing_fields_readable = result['status']=='parsed' or only_unreferenced_metadata
     ordered_parts = not sqlite and all(PART_NAME.fullmatch(row['file']) for row in rows)
     if ordered_parts:
         rows = sorted(rows,key=lambda row:(row['file'].casefold(),row['byte_start']))
@@ -154,7 +178,12 @@ def _series(result, source_hashes):
             candidates.append(_only(row,name,'session_scope_unverified'))
     for markers in scopes.values():
         for opened,closed,jobs in _epochs(markers):
-            candidates.extend(_jobs(opened,closed,jobs,sqlite,result['status'],duplicates))
+            if include_observed and opened is None:
+                observation = _observed_pair(closed,jobs,sqlite,pairing_fields_readable,duplicates)
+                if observation is not None:
+                    candidates.append(observation)
+                    continue
+            candidates.extend(_jobs(opened,closed,jobs,sqlite,pairing_fields_readable,duplicates))
     order = {row['id']:index for index,row in enumerate(rows)}
     candidates.sort(key=lambda candidate:order[(candidate[3] or candidate[4] or candidate[5])['id']])
     return candidates,sqlite
@@ -175,15 +204,20 @@ def _summary(candidate, sources, sqlite, artifact, aliases):
     selected = start or finish or other
     label = _label(selected,sqlite)
     elapsed = None
-    if status=='paired_markers':
+    if status in PAIR_STATUSES:
         begin,end = _times((start,finish))
         elapsed = (end-begin).total_seconds()
     epoch = aliases('jr_session',fs.digest([artifact,opened['id']])) if opened is not None else None
-    return dict(status=status,session_instance=epoch,job_label=aliases('jr_job',label),
-                pairing_basis='observed_session_bounds_connection_and_job_label' if elapsed is not None else None,
-                session_start=_boundary(opened,sources,sqlite),session_finish=_boundary(closed,sources,sqlite),
-                start=_boundary(start,sources,sqlite),finish=_boundary(finish,sources,sqlite),
-                other_marker=_boundary(other,sources,sqlite),recorded_wall_seconds=elapsed,execution_outcome='unknown')
+    summary = dict(status=status,session_instance=epoch,job_label=aliases('jr_job',label),
+                   pairing_basis='observed_session_bounds_connection_and_job_label' if status=='paired_markers' else None,
+                   session_start=_boundary(opened,sources,sqlite),session_finish=_boundary(closed,sources,sqlite),
+                   start=_boundary(start,sources,sqlite),finish=_boundary(finish,sources,sqlite),
+                   other_marker=_boundary(other,sources,sqlite),
+                   recorded_wall_seconds=elapsed if status=='paired_markers' else None,execution_outcome='unknown')
+    if status==OBSERVED_PAIR:
+        summary.update(pairing_basis='observed_session_finish_connection_and_job_label',
+                       recorded_marker_interval_seconds=elapsed)
+    return summary
 
 
 def _window_match(candidate, bounds):
@@ -194,7 +228,7 @@ def _window_match(candidate, bounds):
     left,right = bounds
     if any(left<=stamp<right for stamp in times):
         return True
-    return status=='paired_markers' and len(times)==2 and times[0]<right and times[1]>=left
+    return status in PAIR_STATUSES and len(times)==2 and times[0]<right and times[1]>=left
 
 
 def view(state, doc, attachment, args, aliases):
@@ -211,23 +245,27 @@ def view(state, doc, attachment, args, aliases):
     report = context_coverage._pinned_report(state,attachment)
     _,result = native_jr._parse_saved(state,report)
     source_hashes = {row['id']:row['sha256'] for row in report['sources']}
-    series,sqlite = _series(result,source_hashes)
+    pairs_only = args.get('kind')==PAIR_VIEW
+    series,sqlite = _series(result,source_hashes,include_observed=pairs_only)
+    eligible = [item for item in series if item[0] in PAIR_STATUSES] if pairs_only else series
     untimed = 0
     if record is not None:
         matched = [item for item in series if any(row is not None and row['id']==record for row in item[3:])]
         if not matched:
             raise InputError('select a retained native job marker')
+        if pairs_only:
+            matched = [item for item in matched if item[0] in PAIR_STATUSES]
         count = len(matched)
     else:
         bounds = parse_time(window['start']),parse_time(window['end'])
         matched = []
-        for candidate in series:
+        for candidate in eligible:
             present = _window_match(candidate,bounds)
             if present is None:
                 untimed+=1
             elif present:
                 matched.append(candidate)
-        count = None if series and untimed==len(series) else len(matched)
+        count = None if eligible and untimed==len(eligible) else len(matched)
     if context_coverage._pinned_report(state,attachment)!=report:
         raise InputError('saved JR changed during job inspection')
     offset,limit = args.get('offset',0),args.get('limit',8)
@@ -238,6 +276,6 @@ def view(state, doc, attachment, args, aliases):
                 clock_alignment='not_verified',can_establish_absence=False,
                 duration_basis='difference_of_recorded_job_marker_times',job_execution_time_established=False,
                 coverage=dict(profile=result['profile'],parse_status=result['status'],parsed_records=result['event_count'],
-                              job_candidates=len(series),untimed_candidates=untimed,
+                              job_candidates=len(eligible),untimed_candidates=untimed,
                               time_basis='native_utc' if sqlite else 'declared_fixed_offset' if result['utc_offset'] else 'local_time_only',
                               original_window_complete=None))

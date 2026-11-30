@@ -91,18 +91,27 @@ def inspect_starter(path):
     return result
 
 
-def inspect_ras(endpoint,*,executable='rac',docker_container=None,cluster=None,infobase=None):
+def inspect_ras(endpoint,*,executable='rac',docker_container=None,cluster=None,infobase=None,properties_via='ras'):
     """Inspect one explicit RAS scope with a total30s deadline; no SQL contact."""
     from .rac import RacClient,UUID,parse_rows,project_infobase_info
     if Path(executable).name.lower() not in ('rac','rac.exe'):raise InputError('choose the installed rac executable')
     client=RacClient(endpoint,executable=executable,docker_container=docker_container);deadline=time.monotonic()+30
     if cluster is not None:client.command('infobase_info' if infobase else 'infobases',cluster=cluster,infobase=infobase)
     elif infobase is not None:raise InputError('selected infobase requires a cluster UUID')
+    if properties_via not in ('ras', 'windows-com'):
+        raise InputError('Unsupported infobase properties method')
+    if properties_via == 'windows-com':
+        if infobase is None:
+            raise InputError('Выберите UUID ИБ для чтения через COMConnector.')
+        from . import windows_cluster
+        host = windows_cluster.require_platform(endpoint, docker_container)
     started=datetime.now(timezone.utc).isoformat()
-    def execute(operation):
+    def time_left():
         remaining=min(23,deadline-time.monotonic())
         if remaining<=0:raise InputError('RAS discovery time budget exceeded')
-        options=dict(timeout_seconds=remaining)
+        return remaining
+    def execute(operation):
+        options=dict(timeout_seconds=time_left())
         if operation=='infobase_info':options['infobase']=infobase
         return client.execute(operation,cluster=cluster if operation!='clusters' else None,**options)
     def uid(value):
@@ -121,7 +130,7 @@ def inspect_ras(endpoint,*,executable='rac',docker_container=None,cluster=None,i
         if len({r['cluster'].lower() for r in result})!=len(result):raise InputError('ambiguous duplicate RAS cluster')
         return result
     common=dict(schema_version=1,endpoint=endpoint,bases=[],registrations={},resources=dict(nodes=[],clusters=[],connections=[]),
-        temporal_scope='current_snapshot_only',started_at=started,sql_connected=False)
+        temporal_scope='current_snapshot_only',started_at=started,sql_connected=False,rac_client_scope=client.scope)
     if cluster is None:
         return dict(common,clusters=clusters(execute('clusters')),finished_at=datetime.now(timezone.utc).isoformat())
     namespace=dict(endpoint=endpoint,docker_container=docker_container,executable=str(executable))
@@ -140,11 +149,20 @@ def inspect_ras(endpoint,*,executable='rac',docker_container=None,cluster=None,i
     from .registrations import ras_connection_signature
     connection_signature=ras_connection_signature(common['resources']['connections'][0])
     if infobase is not None:
-        rows,projected=project_infobase_info(execute('infobase_info'),infobase);properties=rows[0]
+        observation = {}
+        if properties_via == 'windows-com':
+            properties, proof, digest = windows_cluster.read_properties(execute, time_left, host, cluster, infobase)
+            observation = dict(windows_observation=proof)
+            kind = 'windows_com_info'
+        else:
+            rows,projected=project_infobase_info(execute('infobase_info'),infobase)
+            properties = rows[0]
+            digest = hashlib.sha256(projected.encode()).hexdigest()
+            kind = 'ras_info'
         name=_text(properties.get('name',''),120)
         common['resources']['clusters']=[dict(id=cid,name='Кластер '+cluster,node_ids=[],ras_connection_id=rid,reported_identity=cluster)]
         common['bases']=[dict(id=base_id(infobase),name=name,mode='server',connection=locator(infobase))]
-        common['registrations'][base_id(infobase)]=[registration('ras_info',infobase,name,locator(infobase),properties=properties,snapshot_sha256=hashlib.sha256(projected.encode()).hexdigest())]
+        common['registrations'][base_id(infobase)]=[registration(kind,infobase,name,locator(infobase),properties=properties,snapshot_sha256=digest,**observation)]
         return dict(common,cluster=cluster,properties=properties,finished_at=datetime.now(timezone.utc).isoformat(),
             limitations=['Selected current cluster metadata is not SQL access or historical source ownership.'])
     rows=parse_rows(execute('infobases'))

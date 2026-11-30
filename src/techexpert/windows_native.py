@@ -99,6 +99,7 @@ def _kernel():
         'GetFileInformationByHandle':([w.HANDLE,c.POINTER(_FileInfo)],w.BOOL),
         'GetFileInformationByHandleEx':([w.HANDLE,c.c_int,c.c_void_p,w.DWORD],w.BOOL),
         'GetFinalPathNameByHandleW':([w.HANDLE,w.LPWSTR,w.DWORD,w.DWORD],w.DWORD),
+        'GetLongPathNameW':([w.LPCWSTR,w.LPWSTR,w.DWORD],w.DWORD),
         'SetFileInformationByHandle':([w.HANDLE,c.c_int,c.c_void_p,w.DWORD],w.BOOL),
         'LocalFree':([c.c_void_p],c.c_void_p),
     }
@@ -330,9 +331,17 @@ def _cleanup_identity(kernel, handle, path):
     if not length:
         raise c.WinError(c.get_last_error())
     prefix = '\\\\?\\'
-    if length >= len(name) or not name.value.startswith(prefix) or Path(name.value[len(prefix):]) != path:
+    if length >= len(name) or not name.value.startswith(prefix):
         raise InputError('the opened file is outside the reviewed cleanup path')
-    return identity
+    final_path = Path(name.value[len(prefix):])
+    if final_path == path:
+        return identity
+    # Expand the reviewed DOS spelling without resolving links to their targets.
+    if path.drive.endswith(':') and '..' not in path.parts:
+        length = kernel.GetLongPathNameW(prefix + str(path), name, len(name))
+        if 0 < length < len(name) and name.value.startswith(prefix) and Path(name.value[len(prefix):]) == final_path:
+            return identity
+    raise InputError('the opened file is outside the reviewed cleanup path')
 
 
 def snapshot_cleanup_file(path, *, max_bytes, timeout_seconds, before_remove=None):
@@ -474,14 +483,19 @@ def replace_shared_metadata(source,target):
     finally:kernel.CloseHandle(handle)
 
 
-def run(argv,*,cwd,guard,timeout,on_started=None,memory_bytes=None):
+def run(argv,*,cwd,guard,timeout,on_started=None,memory_bytes=None,fallback_cwd=None):
     """Launch suspended, bind to an owned job, then resume. Keep no descendants."""
     kernel=_kernel()
     import msvcrt
     if not isinstance(argv,list) or not argv or any(not isinstance(x,str) or '\0' in x for x in argv):raise InputError('native argv must be explicit strings')
     if type(timeout) not in (int,float) or not 0<timeout<=3600:raise InputError('invalid native timeout')
     if memory_bytes is not None and (type(memory_bytes) is not int or not 64*1024**2<=memory_bytes<=2*1024**3):raise InputError('invalid job memory bound')
-    cwd=Path(cwd);job=kernel.CreateJobObjectW(None,None)
+    cwd=Path(cwd)
+    launch_directory=str(cwd)
+    # Win32 reserves room for a trailing separator and the terminating NUL.
+    if fallback_cwd is not None and len(launch_directory.encode('utf-16-le','surrogatepass'))>=2*259:
+        launch_directory=os.fspath(fallback_cwd)
+    job=kernel.CreateJobObjectW(None,None)
     if not job:raise c.WinError(c.get_last_error())
     limits=_Limits();limits.basic.flags=0x2000
     if memory_bytes is not None:limits.basic.flags|=0x200;limits.job_memory=memory_bytes
@@ -510,7 +524,7 @@ def run(argv,*,cwd,guard,timeout,on_started=None,memory_bytes=None):
                 with _SPAWN_LOCK:
                     try:
                         for handle in handles:os.set_handle_inheritable(handle,True)
-                        if not kernel.CreateProcessW(argv[0],command,None,None,True,0x00080000|4|0x08000000,None,str(cwd),c.byref(startup),c.byref(process)):
+                        if not kernel.CreateProcessW(argv[0],command,None,None,True,0x00080000|4|0x08000000,None,launch_directory,c.byref(startup),c.byref(process)):
                             raise c.WinError(c.get_last_error())
                     finally:
                         for handle in handles:os.set_handle_inheritable(handle,False)

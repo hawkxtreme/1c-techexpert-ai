@@ -133,7 +133,7 @@ def _body(card, result, checks, sources):
 
 def _source_metadata(source):
     permitted = ('id', 'url', 'title', 'author', 'publisher', 'rights_holder', 'date', 'version', 'section',
-                 'access', 'checked_at', 'link', 'rights', 'lifecycle')
+                 'material_type', 'access', 'checked_at', 'rights_checked_at', 'link', 'rights', 'lifecycle')
     return {key: source[key] for key in permitted if key in source}
 
 
@@ -264,8 +264,7 @@ def _unchanged_sources(pinned, root):
     library = knowledge.load_library(root)
     for sid, source in pinned.items():
         current = _source_metadata(library['sources'].get(sid, {}))
-        comparable = {key: value for key, value in source.items() if key not in ('link', 'checked_at')}
-        if ({key: value for key, value in current.items() if key not in ('link', 'checked_at')} != comparable
+        if (knowledge.source_basis(current) != knowledge.source_basis(source)
                 or source['lifecycle']['state'] != 'active'
                 or source['rights']['status'] in ('needs_clarification', 'excluded')):
             raise InputError('knowledge source changed or requires clarification; revise the proposal before acceptance')

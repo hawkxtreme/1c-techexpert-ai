@@ -11,11 +11,11 @@ if __package__ in (None,''):
     sys.path.insert(0,sys.argv[2]);__package__='src.techexpert'
 
 from . import operation_state as state
-from . import __version__,kernel_context
+from . import kernel_context
 from .capabilities import execute,outcome as output_status,PROGRAM_EXECUTIONS
 from .inputs import InputError, SnapshotReadError
 from .processes import CommandStopped
-from .storage import ROOT,knowledge_revision
+from .operations import _versions
 
 def main(folder):
     folder=state.safe(folder);plan=state.plan(folder);request=plan['request'];started=time.monotonic()
@@ -50,7 +50,7 @@ def main(folder):
     permit=state.read(folder/'start-permit.json',8192)
     if permit.get('plan_sha256')!=state.digest(plan) or permit.get('child')!=state.process_identity(os.getpid()):
         raise InputError('worker start permit does not match plan and process lifetime')
-    if plan['versions']!=dict(product=__version__,rules_inventory_sha256=state.digest(state.read(ROOT/'src/techexpert/assets/bundle-manifest.json',1024**2)),knowledge=knowledge_revision()):
+    if plan['versions'] != _versions():
         raise InputError('worker versions/rules differ from the reviewed plan')
     state.write(folder/'worker-started.json',dict(plan_sha256=state.digest(plan),child=state.process_identity(os.getpid()),at=state.stamp()))
     if request['operation'] in PROGRAM_EXECUTIONS:

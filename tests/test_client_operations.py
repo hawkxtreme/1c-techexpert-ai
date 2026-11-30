@@ -71,6 +71,31 @@ class ClientOperationTests(unittest.TestCase):
             with self.assertRaisesRegex(CodeError,'One TestClient navigation'):
                 authorization.authorize('client.observe',grant['settings'])
 
+    def test_item_navigation_grants_match_the_exact_table_and_share_the_endpoint_limit(self):
+        from src.techexpert.code_policy import Scope
+        from src.techexpert.code_values import CodeError
+
+        row=dict(list_form='Справочник.Products.Форма.List',table='Products',column='ProductName')
+        item=dict(self.live,platform_build='8.3.27.2074',
+                  navigation=dict(current_row=row,ready_form='Справочник.Products.Форма.Item'))
+        opening_list=dict(self.live,platform_build='8.3.27.2074',
+                          navigation=dict(link='e1cib/list/Справочник.Products',ready_form=row['list_form']))
+        settings=dict(operations=['client.observe'],testpilot=[dict(settings=item),dict(settings=opening_list)])
+        program=self.req('code.execute',dict(program='return None',scope=settings))
+        from src.techexpert.operation_state import plan_schema
+
+        normalized=capabilities.normalize_request(program)
+        self.assertEqual(plan_schema(normalized),2)
+        self.assertEqual(plan_schema(capabilities.normalize_request(self.req('client.observe',item))),2)
+        self.assertEqual(plan_schema(capabilities.normalize_request(self.req('client.observe',self.live))),1)
+        scope=Scope(normalized['arguments']['scope'],('client.observe',))
+        other_item=dict(item,navigation=dict(item['navigation'],current_row=dict(row,table='OtherTable')))
+        with self.assertRaisesRegex(CodeError,'explicit approval'):
+            scope.authorize('client.observe',other_item)
+        scope.authorize('client.observe',item)
+        with self.assertRaisesRegex(CodeError,'One TestClient navigation'):
+            scope.authorize('client.observe',opening_list)
+
     def test_transport_schema_is_passive_and_has_no_arbitrary_target_fields(self):
         with patch('src.techexpert.testpilot_capture.inspect_endpoint',side_effect=AssertionError('discovery accessed endpoint')):
             routes=capabilities.ROUTES
@@ -83,6 +108,27 @@ class ClientOperationTests(unittest.TestCase):
         for extra in ('command','host','password'):
             with self.subTest(extra=extra),self.assertRaises(InputError):
                 capabilities.normalize_request(self.req('client.observe',dict(self.live,**{extra:'unsupported'})))
+
+    def test_form_inventory_has_its_own_reader_and_requires_the_exact_grant(self):
+        from src.techexpert.code_policy import Scope
+        from src.techexpert.code_values import CodeError
+        from src.techexpert.operation_state import plan_schema
+
+        inventory=dict(self.live,form_inventory=True)
+        request=capabilities.normalize_request(self.req('client.observe',inventory))
+        self.assertEqual(plan_schema(request),3)
+        with self.assertRaises(InputError):
+            capabilities.normalize_request(self.req('client.observe',dict(inventory,form_inventory=False)))
+        for selected in (self.live,inventory):
+            scope=capabilities.normalize_request(self.req('code.execute',dict(program='return None',
+                scope=dict(operations=['client.observe'],testpilot=[dict(settings=selected)]))))
+            reader=Scope(scope['arguments']['scope'],('client.observe',))
+            if selected is self.live:
+                with self.assertRaisesRegex(CodeError,'explicit approval'):
+                    reader.authorize('client.observe',inventory)
+            else:
+                self.assertEqual(plan_schema(scope),3)
+                reader.authorize('client.observe',inventory)
 
 
 if __name__=='__main__':unittest.main()

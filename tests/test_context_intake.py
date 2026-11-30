@@ -53,6 +53,66 @@ class ContextIntakeTests(unittest.TestCase):
         self.spec.write_text(json.dumps(request), encoding='utf-8')
         return self.spec
 
+
+    def test_client_file_is_linked_and_only_the_approved_typed_measurements_are_released(self):
+        from src.techexpert.artifacts import artifact_folder
+        from test_client_episode import document
+
+        trace = document()
+        trace['session']['id'] = PRIVATE
+        trace['before']['caption'] = PRIVATE
+        trace['after']['caption'] = PRIVATE
+        trace['after']['form_name'] = PRIVATE
+        trace['action'].update(label=PRIVATE, ready_criterion=PRIVATE)
+        trace['action']['ready']['form_name'] = PRIVATE
+        trace['after']['counters'][PRIVATE] = 47
+        trace['issues'] = ['unknown_private_token']
+        source = self.root / (PRIVATE + '-client.json')
+        source.write_text(json.dumps(trace, ensure_ascii=False), encoding='utf-8')
+        spec = self.write_request(self.request('client.import', dict(path=str(source)), 'client-episode'))
+        code, intake = self.cli('context-intake', spec)
+        self.assertEqual(code, 1, intake)
+        self.assertEqual(intake['status'], 'partial')
+        self.assertEqual(intake['stop_reason'], 'client_partial')
+        self.assertEqual(set(intake['data']), {'material'})
+        revision = intake['attachment']['revision']
+        label = intake['attachment']['id']
+        source.unlink()
+        _, replay = self.cli('context-intake', spec)
+        self.assertTrue(replay['replayed'])
+        self.assertEqual(replay['attachment'], intake['attachment'])
+
+        args = ('context-read', self.iid, '--revision', revision, 'client-episode', '--attachment', label)
+        code, denied = self.cli(*args)
+        self.assertEqual(code, 2, denied)
+        self.assertEqual(denied['stop_reason'], 'context_policy_required')
+        rule = ('--revision', revision, '--allow', 'client')
+        _, plan = self.cli('context-policy-plan', self.iid, *rule)
+        code, saved = self.cli('context-policy-save', self.iid, *rule, '--expected-sha256', plan['plan_sha256'])
+        self.assertEqual(code, 0, saved)
+        code, view = self.cli(*args)
+        self.assertEqual(code, 0, view)
+        self.assertEqual(view['disclosure']['category'], 'client')
+        data = view['data']
+        self.assertEqual(data['durations_seconds']['observed_ready'], .228)
+        self.assertTrue(data['form_aliases']['after'].startswith('client_form-'))
+        self.assertEqual(data['other_counters'], 1)
+        self.assertEqual(data['issue_count'], 1)
+        self.assertNotIn('unknown_private_token', json.dumps(view))
+        calls, = [item for item in data['counters'] if item['name'] == 'calls']
+        self.assertEqual(calls['delta'], 10)
+        self.assertIsNone(calls['unit'])
+
+        from src.techexpert.update_state import inspect_state
+        observed = inspect_state(self.state)['schemata']
+        self.assertIn(11, observed['context-disclosure'])
+        self.assertIn(13, observed['context-intake'])
+        target = intake['data']['material']['id']
+        (artifact_folder(self.state,target) / 'sources/s1.bin').write_bytes(b'changed')
+        code, failed = self.cli(*args)
+        self.assertEqual(code, 2, failed)
+        self.assertIsNone(failed['data'])
+
     def test_handoff_can_start_from_an_investigation_identifier_without_private_profile(self):
         code, created = self.cli('investigation-create', self.write_request(dict(task=PRIVATE)), '--handle')
         self.assertEqual(code, 0, created)
@@ -61,6 +121,35 @@ class ContextIntakeTests(unittest.TestCase):
         self.assertEqual(code, 0, known)
         self.assertEqual(known, created)
         self.assertEqual(investigations.load(self.state, created['investigation_id'])['profile_snapshot']['name'], PRIVATE)
+
+    def test_selected_form_summary_discloses_readiness_and_uses_scoped_aliases(self):
+        from test_client_episode import form_episode
+
+        trace=form_episode()
+        trace['form_observation']['baseline']['items'][0]['form_name']=PRIVATE
+        trace['session']['id']=PRIVATE
+        self.source.write_text(json.dumps(trace,ensure_ascii=False),encoding='utf-8')
+        spec=self.write_request(self.request('client.import',dict(path=str(self.source)), 'form-observation'))
+        code,intake=self.cli('context-intake',spec)
+        self.assertEqual(code,0,intake)
+        rev=intake['attachment']['revision']
+        rule=('--revision',rev,'--allow','client')
+        _,plan=self.cli('context-policy-plan',self.iid,*rule)
+        code,saved=self.cli('context-policy-save',self.iid,*rule,'--expected-sha256',plan['plan_sha256'])
+        self.assertEqual(code,0,saved)
+        code,reply=self.cli('context-read',self.iid,'--revision',rev,'client-episode',
+                            '--attachment',intake['attachment']['id'])
+        self.assertEqual(code,0,reply)
+        data=reply['data']
+        self.assertEqual(data['profile'],'client-episode-v2')
+        self.assertEqual(data['durations_seconds']['selected_forms_ready'],.9)
+        baseline=data['form_observation']['baseline']
+        self.assertTrue(baseline['items'][0]['form'].startswith('client_form-'))
+        self.assertTrue(baseline['settings_alias'].startswith('client_settings-'))
+        self.assertNotIn('a'*64,json.dumps(data))
+        self.assertEqual(data['form_observation']['ready'][1]['slot'],'f2')
+        from src.techexpert.update_state import inspect_state
+        self.assertIn(12,inspect_state(self.state)['schemata']['context-disclosure'])
 
     def test_private_first_import_links_and_replays_without_source_text(self):
         spec = self.write_request(self.request())
@@ -262,6 +351,30 @@ class ContextIntakeTests(unittest.TestCase):
         self.assertEqual(output['data']['material']['kind'], 'artifact')
         self.assertEqual(set(output['data']), {'material'})
         self.assertEqual(output['attachment_status'], 'attached')
+
+    def test_partial_jr_intake_retains_the_reason_and_the_existing_attachment(self):
+        from test_native_jr import DICTIONARY, HEADER, event
+
+        selected = self.root / PRIVATE
+        selected.mkdir()
+        (selected / '1Cv8.lgf').write_bytes(DICTIONARY + b',\r\n{4,"conflicting-event",1}')
+        (selected / '20261116000000.lgp').write_bytes(HEADER + event(comment=json.dumps(PRIVATE)))
+        spec = self.write_request(self.request('jr.import', dict(path=str(selected), platform_version='8.3.27.2074')))
+
+        code, output = self.cli('context-intake', spec)
+        self.assertEqual(code, 1, output)
+        self.assertEqual(output['status'], 'partial')
+        self.assertEqual(output['stop_reason'], 'jr_partial')
+        self.assertEqual(set(output['data']), {'material'})
+        self.assertEqual(output['attachment_status'], 'attached')
+        self.assertEqual(output['attachment']['revision'], 2)
+
+        code, replay = self.cli('context-intake', spec)
+        self.assertEqual(code, 1, replay)
+        self.assertTrue(replay['replayed'])
+        self.assertEqual(replay['stop_reason'], 'jr_partial')
+        self.assertEqual(replay['attachment'], output['attachment'])
+        self.assertEqual(investigations.load(self.state, self.iid)['revision'], 2)
 
     def configured_journals(self, *, offset='+03:00', window=True, tj_path=None, timestamp_format=None):
         from src.techexpert.profile_resources import upgrade_profile

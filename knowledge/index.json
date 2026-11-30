@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "revision": "2026.11.20.1",
+  "revision": "2026.11.27.2",
   "sources": [
     {
       "id": "1c-tj-event-types",
@@ -9,14 +9,14 @@
       "version": "8.3.27",
       "access": "public",
       "section": "§3.24.2.3",
-      "checked_at": "2026-11-19",
+      "checked_at": "2026-11-25",
       "storage": "url_only",
       "lifecycle": {
         "state": "active"
       },
       "link": {
         "state": "available",
-        "checked_at": "2026-11-19"
+        "checked_at": "2026-11-25"
       },
       "rights": {
         "status": "link_only",
@@ -24,8 +24,14 @@
         "allowed_actions": [
           "retain_source_url",
           "author_independent_notes"
-        ]
-      }
+        ],
+        "attribution": "Указать 1C, название и адрес источника.",
+        "conditions_url": "https://1c-dn.com/terms/"
+      },
+      "title": "1C:Enterprise 8.3.27. События технологического журнала",
+      "date": null,
+      "material_type": "text",
+      "rights_checked_at": "2026-11-25"
     },
     {
       "id": "1c-tj-event-functions",
@@ -34,14 +40,14 @@
       "version": "8.3.27",
       "access": "public",
       "section": "§3.24.2.4.4",
-      "checked_at": "2026-11-19",
+      "checked_at": "2026-11-25",
       "storage": "url_only",
       "lifecycle": {
         "state": "active"
       },
       "link": {
         "state": "available",
-        "checked_at": "2026-11-19"
+        "checked_at": "2026-11-25"
       },
       "rights": {
         "status": "link_only",
@@ -49,8 +55,14 @@
         "allowed_actions": [
           "retain_source_url",
           "author_independent_notes"
-        ]
-      }
+        ],
+        "attribution": "Указать 1C, название и адрес источника.",
+        "conditions_url": "https://1c-dn.com/terms/"
+      },
+      "title": "1C:Enterprise 8.3.27. Значения свойства Func",
+      "date": null,
+      "material_type": "text",
+      "rights_checked_at": "2026-11-25"
     },
     {
       "id": "1c-tj-exception-context",
@@ -59,14 +71,14 @@
       "version": "8.3.27",
       "access": "public",
       "section": "§3.24.4",
-      "checked_at": "2026-11-19",
+      "checked_at": "2026-11-25",
       "storage": "url_only",
       "lifecycle": {
         "state": "active"
       },
       "link": {
         "state": "available",
-        "checked_at": "2026-11-19"
+        "checked_at": "2026-11-25"
       },
       "rights": {
         "status": "link_only",
@@ -74,15 +86,21 @@
         "allowed_actions": [
           "retain_source_url",
           "author_independent_notes"
-        ]
-      }
+        ],
+        "attribution": "Указать 1C, название и адрес источника.",
+        "conditions_url": "https://1c-dn.com/terms/"
+      },
+      "title": "1C:Enterprise 8.3.27. Запись контекста исключений",
+      "date": null,
+      "material_type": "text",
+      "rights_checked_at": "2026-11-25"
     },
     {
       "id": "1c-file",
       "url": "https://1c-dn.com/library/tutorials/1c_enterprise_administrator_guide_file_mode_8_3_27/",
       "publisher": "1C",
       "access": "public",
-      "checked_at": "2026-11-16",
+      "checked_at": "2026-11-25",
       "storage": "url_only",
       "usage": "Independently authored diagnostic notes; original text, illustrations and distributions are not redistributed.",
       "original_republication_rights": "not_assumed",
@@ -90,7 +108,8 @@
         "state": "active"
       },
       "link": {
-        "state": "not_checked"
+        "state": "available",
+        "checked_at": "2026-11-25"
       },
       "rights": {
         "status": "link_only",
@@ -98,15 +117,22 @@
         "allowed_actions": [
           "retain_source_url",
           "author_independent_notes"
-        ]
-      }
+        ],
+        "attribution": "Указать 1C, название и адрес источника.",
+        "conditions_url": "https://1c-dn.com/terms/"
+      },
+      "title": "1C:Enterprise 8.3.27. Руководство администратора для файлового режима",
+      "date": null,
+      "version": "8.3.27",
+      "material_type": "text",
+      "rights_checked_at": "2026-11-25"
     },
     {
       "id": "1c-server",
       "url": "https://1c-dn.com/library/tutorials/1c_enterprise_administrator_guide_client_server_mode_8_3_27/",
       "publisher": "1C",
       "access": "public",
-      "checked_at": "2026-11-16",
+      "checked_at": "2026-11-25",
       "storage": "url_only",
       "usage": "Independently authored diagnostic notes; original text, illustrations and distributions are not redistributed.",
       "original_republication_rights": "not_assumed",
@@ -114,7 +140,8 @@
         "state": "active"
       },
       "link": {
-        "state": "not_checked"
+        "state": "available",
+        "checked_at": "2026-11-25"
       },
       "rights": {
         "status": "link_only",
@@ -122,15 +149,22 @@
         "allowed_actions": [
           "retain_source_url",
           "author_independent_notes"
-        ]
-      }
+        ],
+        "attribution": "Указать 1C, название и адрес источника.",
+        "conditions_url": "https://1c-dn.com/terms/"
+      },
+      "title": "1C:Enterprise 8.3.27. Руководство администратора для клиент-серверного режима",
+      "date": null,
+      "version": "8.3.27",
+      "material_type": "text",
+      "rights_checked_at": "2026-11-25"
     },
     {
       "id": "windows-pdh",
       "url": "https://learn.microsoft.com/en-us/windows/win32/api/pdh/nf-pdh-pdhaddenglishcounterw",
       "publisher": "Microsoft",
       "access": "public",
-      "checked_at": "2026-11-16",
+      "checked_at": "2026-11-25",
       "storage": "url_only",
       "usage": "Independently authored diagnostic notes; original text, illustrations and distributions are not redistributed.",
       "original_republication_rights": "not_assumed",
@@ -138,7 +172,8 @@
         "state": "active"
       },
       "link": {
-        "state": "not_checked"
+        "state": "available",
+        "checked_at": "2026-11-25"
       },
       "rights": {
         "status": "link_only",
@@ -146,15 +181,22 @@
         "allowed_actions": [
           "retain_source_url",
           "author_independent_notes"
-        ]
-      }
+        ],
+        "attribution": "Указать Microsoft, название и адрес источника.",
+        "conditions_url": "https://learn.microsoft.com/en-us/legal/termsofuse"
+      },
+      "title": "PdhAddEnglishCounterW function",
+      "date": "2023-02-09",
+      "version": null,
+      "material_type": "text",
+      "rights_checked_at": "2026-11-25"
     },
     {
       "id": "windows-sampling",
       "url": "https://learn.microsoft.com/en-us/windows/win32/perfctrs/collecting-performance-data",
       "publisher": "Microsoft",
       "access": "public",
-      "checked_at": "2026-11-16",
+      "checked_at": "2026-11-25",
       "storage": "url_only",
       "usage": "Independently authored diagnostic notes; original text, illustrations and distributions are not redistributed.",
       "original_republication_rights": "not_assumed",
@@ -162,7 +204,8 @@
         "state": "active"
       },
       "link": {
-        "state": "not_checked"
+        "state": "available",
+        "checked_at": "2026-11-25"
       },
       "rights": {
         "status": "link_only",
@@ -170,15 +213,22 @@
         "allowed_actions": [
           "retain_source_url",
           "author_independent_notes"
-        ]
-      }
+        ],
+        "attribution": "Указать Microsoft, название и адрес источника.",
+        "conditions_url": "https://learn.microsoft.com/en-us/legal/termsofuse"
+      },
+      "title": "Collecting Performance Data",
+      "date": "2025-07-14",
+      "version": null,
+      "material_type": "text",
+      "rights_checked_at": "2026-11-25"
     },
     {
       "id": "linux-io",
-      "url": "https://docs.kernel.org/admin-guide/iostats.html",
+      "url": "https://docs.kernel.org/6.18/admin-guide/iostats.html",
       "publisher": "Linux kernel contributors",
       "access": "public",
-      "checked_at": "2026-11-16",
+      "checked_at": "2026-11-25",
       "storage": "url_only",
       "usage": "Independently authored diagnostic notes; original text, illustrations and distributions are not redistributed.",
       "original_republication_rights": "not_assumed",
@@ -186,23 +236,31 @@
         "state": "active"
       },
       "link": {
-        "state": "not_checked"
+        "state": "available",
+        "checked_at": "2026-11-25"
       },
       "rights": {
         "status": "link_only",
-        "basis": "Original republication rights are not established. This package keeps the source URL and independently authored notes only.",
+        "basis": "COPYING в теге Linux v6.18 фиксирует условия репозитория ядра. В комплект входит ссылка на документацию и самостоятельно написанная методика расчёта.",
         "allowed_actions": [
           "retain_source_url",
           "author_independent_notes"
-        ]
-      }
+        ],
+        "attribution": "Указать Linux kernel contributors, название и адрес источника.",
+        "conditions_url": "https://github.com/torvalds/linux/blob/v6.18/COPYING"
+      },
+      "title": "I/O statistics fields",
+      "date": null,
+      "version": "6.18",
+      "material_type": "text",
+      "rights_checked_at": "2026-11-25"
     },
     {
       "id": "pg-stats",
       "url": "https://www.postgresql.org/docs/17/monitoring-stats.html",
       "publisher": "PostgreSQL Global Development Group",
       "access": "public",
-      "checked_at": "2026-11-16",
+      "checked_at": "2026-11-25",
       "storage": "url_only",
       "usage": "Independently authored diagnostic notes; original text, illustrations and distributions are not redistributed.",
       "original_republication_rights": "not_assumed",
@@ -210,7 +268,8 @@
         "state": "active"
       },
       "link": {
-        "state": "not_checked"
+        "state": "available",
+        "checked_at": "2026-11-25"
       },
       "rights": {
         "status": "link_only",
@@ -218,15 +277,86 @@
         "allowed_actions": [
           "retain_source_url",
           "author_independent_notes"
-        ]
-      }
+        ],
+        "attribution": "Указать PostgreSQL Global Development Group, название и адрес источника.",
+        "conditions_url": "https://www.postgresql.org/docs/17/legalnotice.html"
+      },
+      "title": "PostgreSQL 17. The Cumulative Statistics System",
+      "date": null,
+      "version": "17",
+      "material_type": "text",
+      "rights_checked_at": "2026-11-25"
+    },
+    {
+      "id": "pg-stats-16",
+      "url": "https://www.postgresql.org/docs/16/monitoring-stats.html",
+      "publisher": "PostgreSQL Global Development Group",
+      "access": "public",
+      "checked_at": "2026-11-25",
+      "storage": "url_only",
+      "usage": "Independently authored diagnostic notes; original text, illustrations and distributions are not redistributed.",
+      "original_republication_rights": "not_assumed",
+      "lifecycle": {
+        "state": "active"
+      },
+      "link": {
+        "state": "available",
+        "checked_at": "2026-11-25"
+      },
+      "rights": {
+        "status": "link_only",
+        "basis": "Original republication rights are not established. This package keeps the source URL and independently authored notes only.",
+        "allowed_actions": [
+          "retain_source_url",
+          "author_independent_notes"
+        ],
+        "attribution": "Указать PostgreSQL Global Development Group, название и адрес источника.",
+        "conditions_url": "https://www.postgresql.org/docs/16/legalnotice.html"
+      },
+      "version": "16",
+      "title": "PostgreSQL 16. The Cumulative Statistics System",
+      "date": null,
+      "material_type": "text",
+      "rights_checked_at": "2026-11-25"
+    },
+    {
+      "id": "pg-stat-statements-16",
+      "url": "https://www.postgresql.org/docs/16/pgstatstatements.html",
+      "publisher": "PostgreSQL Global Development Group",
+      "access": "public",
+      "checked_at": "2026-11-25",
+      "storage": "url_only",
+      "usage": "Independently authored diagnostic notes; original text, illustrations and distributions are not redistributed.",
+      "original_republication_rights": "not_assumed",
+      "lifecycle": {
+        "state": "active"
+      },
+      "link": {
+        "state": "available",
+        "checked_at": "2026-11-25"
+      },
+      "rights": {
+        "status": "link_only",
+        "basis": "Original republication rights are not established. This package keeps the source URL and independently authored notes only.",
+        "allowed_actions": [
+          "retain_source_url",
+          "author_independent_notes"
+        ],
+        "attribution": "Указать PostgreSQL Global Development Group, название и адрес источника.",
+        "conditions_url": "https://www.postgresql.org/docs/16/legalnotice.html"
+      },
+      "version": "16",
+      "title": "PostgreSQL 16. pg_stat_statements",
+      "date": null,
+      "material_type": "text",
+      "rights_checked_at": "2026-11-25"
     },
     {
       "id": "apdex",
       "url": "https://www.apdex.org/wp-content/uploads/2020/09/Apdex_Technical_Specification.pdf",
       "publisher": "Apdex Alliance",
       "access": "public",
-      "checked_at": "2026-11-16",
+      "checked_at": "2026-11-25",
       "storage": "url_only",
       "usage": "Independently authored diagnostic notes; original text, illustrations and distributions are not redistributed.",
       "original_republication_rights": "not_assumed",
@@ -234,23 +364,31 @@
         "state": "active"
       },
       "link": {
-        "state": "not_checked"
+        "state": "available",
+        "checked_at": "2026-11-25"
       },
       "rights": {
         "status": "link_only",
-        "basis": "Original republication rights are not established. This package keeps the source URL and independently authored notes only.",
+        "basis": "Apdex Users Group относит методику к общественному достоянию (https://www.apdex.org/index.php/history/). На PDF указано © 2005 Apdex Alliance. Отдельная лицензия на текст PDF не указана. В комплект входят ссылка и авторская методика проверки измерения.",
         "allowed_actions": [
           "retain_source_url",
           "author_independent_notes"
-        ]
-      }
+        ],
+        "attribution": "Указать Peter Sevcik, Apdex Alliance, название и адрес спецификации."
+      },
+      "title": "Application Performance Index. Final Technical Specification",
+      "date": "2005-09-22",
+      "version": "1.0",
+      "material_type": "text",
+      "rights_checked_at": "2026-11-25",
+      "author": "Peter Sevcik"
     },
     {
       "id": "its-436",
-      "url": "https://its.1c.ru/db/v8std/content/436/hdoc",
+      "url": "https://its.1c.ru/db/content/v8std/src/300/100/i8100436.htm",
       "publisher": "1C",
-      "access": "licensed_reference",
-      "checked_at": "2026-11-16",
+      "access": "public",
+      "checked_at": "2026-11-25",
       "storage": "url_only",
       "usage": "Independently authored diagnostic notes; original text, illustrations and distributions are not redistributed.",
       "original_republication_rights": "not_assumed",
@@ -258,23 +396,31 @@
         "state": "active"
       },
       "link": {
-        "state": "not_checked"
+        "state": "available",
+        "checked_at": "2026-11-25"
       },
       "rights": {
         "status": "link_only",
-        "basis": "Original republication rights are not established. This package keeps the source URL and independently authored notes only.",
+        "basis": "Официальная страница стандарта доступна по прямой ссылке. Соглашение ООО «Софтехно» охватывает ИТС. Пункт 3.3 требует письменного согласования для использования материалов сайта. В комплекте используется ссылка на стандарт и собственная проверочная процедура.",
         "allowed_actions": [
           "retain_source_url",
           "author_independent_notes"
-        ]
-      }
+        ],
+        "attribution": "Указать 1C, название и адрес источника.",
+        "conditions_url": "https://login.1c.ru/resources/terms-of-service.pdf"
+      },
+      "title": "Многократное выполнение однотипных запросов",
+      "date": null,
+      "version": null,
+      "material_type": "text",
+      "rights_checked_at": "2026-11-25"
     },
     {
       "id": "its-652",
-      "url": "https://its.1c.ru/db/v8std/content/652/hdoc",
+      "url": "https://its.1c.ru/db/content/v8std/src/300/200/i8100652.htm",
       "publisher": "1C",
-      "access": "licensed_reference",
-      "checked_at": "2026-11-16",
+      "access": "public",
+      "checked_at": "2026-11-25",
       "storage": "url_only",
       "usage": "Independently authored diagnostic notes; original text, illustrations and distributions are not redistributed.",
       "original_republication_rights": "not_assumed",
@@ -282,23 +428,31 @@
         "state": "active"
       },
       "link": {
-        "state": "not_checked"
+        "state": "available",
+        "checked_at": "2026-11-25"
       },
       "rights": {
         "status": "link_only",
-        "basis": "Original republication rights are not established. This package keeps the source URL and independently authored notes only.",
+        "basis": "Официальная страница стандарта доступна по прямой ссылке. Соглашение ООО «Софтехно» охватывает ИТС. Пункт 3.3 требует письменного согласования для использования материалов сайта. В комплекте используется ссылка на стандарт и собственная проверочная процедура.",
         "allowed_actions": [
           "retain_source_url",
           "author_independent_notes"
-        ]
-      }
+        ],
+        "attribution": "Указать 1C, название и адрес источника.",
+        "conditions_url": "https://login.1c.ru/resources/terms-of-service.pdf"
+      },
+      "title": "Несоответствие индексов и условий запроса",
+      "date": null,
+      "version": null,
+      "material_type": "text",
+      "rights_checked_at": "2026-11-25"
     },
     {
       "id": "testpilot",
       "url": "https://github.com/ROCTUP/1c-testpilot",
       "publisher": "ROCTUP",
       "access": "public",
-      "checked_at": "2026-11-16",
+      "checked_at": "2026-11-25",
       "storage": "url_only",
       "usage": "Independently authored diagnostic notes; original text, illustrations and distributions are not redistributed.",
       "original_republication_rights": "not_assumed",
@@ -306,7 +460,8 @@
         "state": "active"
       },
       "link": {
-        "state": "not_checked"
+        "state": "available",
+        "checked_at": "2026-11-25"
       },
       "rights": {
         "status": "link_only",
@@ -314,15 +469,22 @@
         "allowed_actions": [
           "retain_source_url",
           "author_independent_notes"
-        ]
-      }
+        ],
+        "attribution": "Указать ROCTUP, название и адрес источника.",
+        "conditions_url": "https://docs.github.com/en/site-policy/github-terms/github-terms-of-service#d-user-generated-content"
+      },
+      "title": "Testpilot. Документация репозитория ROCTUP/1c-testpilot",
+      "date": null,
+      "version": null,
+      "material_type": "text",
+      "rights_checked_at": "2026-11-25"
     },
     {
       "id": "docker-nat",
       "url": "https://github.com/1C-Company/docker_fresh/issues/7",
       "publisher": "1C-Company/docker_fresh maintainers",
       "access": "public",
-      "checked_at": "2026-11-16",
+      "checked_at": "2026-11-25",
       "storage": "url_only",
       "usage": "Independently authored diagnostic notes; original text, illustrations and distributions are not redistributed.",
       "original_republication_rights": "not_assumed",
@@ -330,7 +492,8 @@
         "state": "active"
       },
       "link": {
-        "state": "not_checked"
+        "state": "available",
+        "checked_at": "2026-11-25"
       },
       "rights": {
         "status": "link_only",
@@ -338,15 +501,23 @@
         "allowed_actions": [
           "retain_source_url",
           "author_independent_notes"
-        ]
-      }
+        ],
+        "attribution": "Указать zhloby3k, название и адрес источника.",
+        "conditions_url": "https://docs.github.com/en/site-policy/github-terms/github-terms-of-service#d-user-generated-content"
+      },
+      "title": "Проблема при подключении к серверу 1с в докере на windows",
+      "date": "2020-07-24",
+      "version": "Issue #7",
+      "material_type": "text",
+      "rights_checked_at": "2026-11-25",
+      "author": "zhloby3k"
     },
     {
       "id": "infostart-jr",
       "url": "https://infostart.ru/1c/articles/182061/",
       "publisher": "Антон Ширяев / InfoStart",
       "access": "public",
-      "checked_at": "2026-11-16",
+      "checked_at": "2026-11-25",
       "storage": "url_only",
       "usage": "Independently authored diagnostic notes; original text, illustrations and distributions are not redistributed.",
       "original_republication_rights": "not_assumed",
@@ -354,7 +525,8 @@
         "state": "active"
       },
       "link": {
-        "state": "not_checked"
+        "state": "available",
+        "checked_at": "2026-11-25"
       },
       "rights": {
         "status": "link_only",
@@ -362,8 +534,142 @@
         "allowed_actions": [
           "retain_source_url",
           "author_independent_notes"
-        ]
+        ],
+        "attribution": "Указать Антон Ширяев, название и адрес источника.",
+        "conditions_url": "https://infostart.ru/about/rules/"
+      },
+      "title": "Формат файлов журнала регистрации 1С 8.1/8.2 - ELF/LOG/LGF/LGP",
+      "date": "2013-04-09",
+      "version": null,
+      "material_type": "text",
+      "rights_checked_at": "2026-11-25",
+      "author": "Антон Ширяев"
+    },
+    {
+      "id": "openssh-host-verification",
+      "url": "https://man.openbsd.org/ssh_config#StrictHostKeyChecking",
+      "publisher": "OpenBSD OpenSSH",
+      "version": "OpenBSD-current",
+      "access": "public",
+      "checked_at": "2026-11-25",
+      "storage": "url_only",
+      "usage": "Independently authored diagnostic notes; original text, illustrations and distributions are not redistributed.",
+      "original_republication_rights": "not_assumed",
+      "lifecycle": {
+        "state": "active"
+      },
+      "link": {
+        "state": "available",
+        "checked_at": "2026-11-25"
+      },
+      "rights": {
+        "status": "link_only",
+        "basis": "Original republication rights are not established. This package keeps the source URL and independently authored notes only.",
+        "allowed_actions": [
+          "retain_source_url",
+          "author_independent_notes"
+        ],
+        "attribution": "Указать OpenBSD OpenSSH, название и адрес источника.",
+        "conditions_url": "https://github.com/openssh/openssh-portable/blob/master/ssh_config.5"
+      },
+      "title": "ssh_config(5). StrictHostKeyChecking",
+      "date": "2026-10-30",
+      "material_type": "text",
+      "rights_checked_at": "2026-11-25"
+    },
+    {
+      "id": "openssh-sftp-subsystem",
+      "url": "https://man.openbsd.org/sftp-server",
+      "publisher": "OpenBSD OpenSSH",
+      "version": "OpenBSD-current",
+      "access": "public",
+      "checked_at": "2026-11-25",
+      "storage": "url_only",
+      "usage": "Independently authored diagnostic notes; original text, illustrations and distributions are not redistributed.",
+      "original_republication_rights": "not_assumed",
+      "lifecycle": {
+        "state": "active"
+      },
+      "link": {
+        "state": "available",
+        "checked_at": "2026-11-25"
+      },
+      "rights": {
+        "status": "link_only",
+        "basis": "Original republication rights are not established. This package keeps the source URL and independently authored notes only.",
+        "allowed_actions": [
+          "retain_source_url",
+          "author_independent_notes"
+        ],
+        "attribution": "Указать OpenBSD OpenSSH, название и адрес источника.",
+        "conditions_url": "https://github.com/openssh/openssh-portable/blob/master/sftp-server.8"
+      },
+      "title": "sftp-server(8)",
+      "date": "2026-08-25",
+      "material_type": "text",
+      "rights_checked_at": "2026-11-25"
+    },
+    {
+      "id": "1c-extensions-activation",
+      "version": null,
+      "url": "https://1c-dn.com/1c_enterprise/extensions/",
+      "publisher": "1C",
+      "title": "1C. Расширения конфигурации",
+      "section": "Deactivating Extensions",
+      "access": "public",
+      "material_type": "text",
+      "date": null,
+      "checked_at": "2026-11-27",
+      "rights_checked_at": "2026-11-27",
+      "storage": "url_only",
+      "lifecycle": {
+        "state": "active"
+      },
+      "link": {
+        "state": "available",
+        "checked_at": "2026-11-27"
+      },
+      "rights": {
+        "status": "link_only",
+        "basis": "Ссылка на первоисточник и самостоятельно написанная методика.",
+        "allowed_actions": [
+          "retain_source_url",
+          "author_independent_notes"
+        ],
+        "attribution": "Указать 1C, название материала и адрес.",
+        "conditions_url": "https://1c-dn.com/terms/"
       }
+    },
+    {
+      "id": "1c-dev-guide-8327-extension-session",
+      "url": "https://1c-dn.com/library/tutorials/1c_enterprise_developer_guide_8_3_27/",
+      "publisher": "1C",
+      "title": "1C:Enterprise 8.3.27. Руководство разработчика",
+      "section": "§30.7.1",
+      "access": "public",
+      "material_type": "text",
+      "date": null,
+      "checked_at": "2026-11-27",
+      "rights_checked_at": "2026-11-27",
+      "storage": "url_only",
+      "lifecycle": {
+        "state": "active"
+      },
+      "link": {
+        "state": "available",
+        "checked_at": "2026-11-27"
+      },
+      "rights": {
+        "status": "link_only",
+        "basis": "Ссылка на первоисточник и самостоятельно написанная методика.",
+        "allowed_actions": [
+          "retain_source_url",
+          "author_independent_notes"
+        ],
+        "attribution": "Указать 1C, название материала и адрес.",
+        "conditions_url": "https://1c-dn.com/terms/"
+      },
+      "version": "8.3.27"
     }
   ],
   "cards": [
@@ -586,7 +892,7 @@
       "type": "method",
       "author": "TechExpert contributors (agent-assisted)",
       "date": "2026-11-16",
-      "revision": 2,
+      "revision": 3,
       "applicability": "Windows 11 PDH and Linux 6.6 WSL2/proc observed; no universal device or bottleneck threshold",
       "signs": [
         "очередь дисков",
@@ -624,7 +930,7 @@
       "type": "method",
       "author": "TechExpert contributors (agent-assisted)",
       "date": "2026-11-16",
-      "revision": 1,
+      "revision": 2,
       "applicability": "Apply only after verifying environment, source version and evidence scope",
       "signs": [
         "Docker",
@@ -657,9 +963,9 @@
       "status": "validated_in_lab",
       "type": "method",
       "author": "TechExpert contributors (agent-assisted)",
-      "date": "2026-11-16",
-      "revision": 2,
-      "applicability": "PostgreSQL 16.15 observed in lab; other releases/permissions require validation",
+      "date": "2026-11-25",
+      "revision": 3,
+      "applicability": "Лабораторные профили PostgreSQL 16.15 и 16.16. Учитывайте права наблюдателя и покрытие эпизода.",
       "signs": [
         "PostgreSQL",
         "права",
@@ -678,7 +984,7 @@
         "KB-RAS-IDENTITY"
       ],
       "sources": [
-        "pg-stats"
+        "pg-stats-16"
       ],
       "lifecycle": {
         "state": "active"
@@ -692,7 +998,8 @@
           "postgresql"
         ],
         "dbms_version": [
-          "16.15"
+          "16.15",
+          "16.16"
         ]
       }
     },
@@ -703,9 +1010,9 @@
       "status": "reviewed",
       "type": "method",
       "author": "TechExpert contributors (agent-assisted)",
-      "date": "2026-11-16",
-      "revision": 2,
-      "applicability": "PostgreSQL 16.15 observed in lab; other releases/permissions require validation",
+      "date": "2026-11-25",
+      "revision": 3,
+      "applicability": "Лабораторные профили PostgreSQL 16.15 и 16.16. Учитывайте права наблюдателя и покрытие эпизода.",
       "signs": [
         "pg_stat_statements",
         "stats_reset",
@@ -725,7 +1032,8 @@
         "KB-EVIDENCE-CAUSE"
       ],
       "sources": [
-        "pg-stats"
+        "pg-stats-16",
+        "pg-stat-statements-16"
       ],
       "lifecycle": {
         "state": "active"
@@ -739,7 +1047,8 @@
           "postgresql"
         ],
         "dbms_version": [
-          "16.15"
+          "16.15",
+          "16.16"
         ]
       }
     },
@@ -785,7 +1094,7 @@
       "type": "method",
       "author": "TechExpert contributors (agent-assisted)",
       "date": "2026-11-16",
-      "revision": 1,
+      "revision": 2,
       "applicability": "Apply only after verifying environment, source version and evidence scope",
       "signs": [
         "запрос в цикле",
@@ -820,7 +1129,7 @@
       "type": "method",
       "author": "TechExpert contributors (agent-assisted)",
       "date": "2026-11-16",
-      "revision": 1,
+      "revision": 2,
       "applicability": "Apply only after verifying environment, source version and evidence scope",
       "signs": [
         "индекс",
@@ -854,8 +1163,8 @@
       "status": "draft",
       "type": "hypothesis",
       "author": "TechExpert contributors (agent-assisted)",
-      "date": "2026-11-16",
-      "revision": 1,
+      "date": "2026-11-27",
+      "revision": 2,
       "applicability": "Apply only after verifying environment, source version and evidence scope",
       "signs": [
         "динамический список",
@@ -868,7 +1177,7 @@
         "Собрать указанные свидетельства",
         "Проверить альтернативы и результат"
       ],
-      "evidence_basis": "User-reported hypothesis; no reproduced client case",
+      "evidence_basis": "Native read-only checks of a retained current list cell with an active editor on Windows thin TestClient 8.3.27.2074 with Testpilot 1.9.2. A controlled measurement of post-write refresh remains open.",
       "related": [
         "KB-1C-INDEX",
         "KB-APDEX"
@@ -926,14 +1235,51 @@
       }
     },
     {
+      "id": "KB-SFTP-JOURNAL",
+      "title": "Получение журналов по SFTP",
+      "path": "methods/remote-journal.md",
+      "status": "validated_in_lab",
+      "type": "method",
+      "author": "TechExpert contributors (agent-assisted)",
+      "date": "2026-11-25",
+      "revision": 1,
+      "applicability": "OpenSSH SFTP v3 и разрешённый каталог. Проверено на Alpine Linux 3.24.4 в лаборатории. Формат журнала проверяется отдельно.",
+      "signs": [
+        "SFTP",
+        "удалённый журнал",
+        "каталог журналов",
+        "частичная передача",
+        "SHA-256"
+      ],
+      "steps": [
+        "Закрепить ключ и выбрать каталог в плане точной ревизии расследования",
+        "Прочитать метаданные и выбрать файлы из списка",
+        "Сверить SHA-256 и границы получения перед анализом сохранённых байтов"
+      ],
+      "evidence_basis": "Нативный SFTP v3. Проверены два подключения, точные байты синтетического файла, офлайн-повтор и явный отказ по исчерпанному бюджету.",
+      "reviewed_by": "Codex, лабораторная проверка на синтетическом журнале",
+      "related": [
+        "KB-JR-READINESS",
+        "KB-EVIDENCE-CAUSE"
+      ],
+      "sources": [
+        "openssh-host-verification",
+        "openssh-sftp-subsystem"
+      ],
+      "lifecycle": {
+        "state": "active"
+      },
+      "depends_on": []
+    },
+    {
       "id": "KB-RAS-IDENTITY",
       "title": "RAC: связывать ИБ, узлы и процессы в пределах снимка",
       "path": "methods/ras-identity.md",
       "status": "validated_in_lab",
       "type": "method",
       "author": "TechExpert contributors (agent-assisted)",
-      "date": "2026-11-16",
-      "revision": 2,
+      "date": "2026-11-25",
+      "revision": 3,
       "applicability": "Apply only after verifying environment, source version and evidence scope",
       "signs": [
         "RAS",
@@ -941,7 +1287,9 @@
         "кластер",
         "session",
         "process",
-        "серверная база"
+        "серверная база",
+        "недостаточно прав",
+        "свойства ИБ"
       ],
       "steps": [
         "Проверить применимость",
@@ -1250,6 +1598,73 @@
       "lifecycle": {
         "state": "active"
       }
+    },
+    {
+      "id": "KB-SESSION-EXTENSION-STATE",
+      "title": "ЖР и состав расширений в момент клиентского замера",
+      "path": "methods/session-extension-state.md",
+      "status": "validated_in_lab",
+      "type": "method",
+      "author": "TechExpert contributors (agent-assisted)",
+      "date": "2026-11-27",
+      "revision": 1,
+      "applicability": "Проверка сохранённых событий начала клиентского сеанса. Сопоставление с замером требует установленной связи сеанса, операции и записей.",
+      "applicability_constraints": {
+        "database_mode": [
+          "server"
+        ],
+        "platform_version": [
+          "8.3.27.2074"
+        ]
+      },
+      "signs": [
+        "ConfigExtensionApplyError",
+        "неактивное расширение",
+        "применение расширения",
+        "запуск тонкого клиента",
+        "версия конфигурации базы данных",
+        "активные расширения",
+        "состав расширений"
+      ],
+      "steps": [
+        "Проверить текст предупреждения по точной записи ЖР",
+        "Связать начало сеанса и окно действия по идентификаторам и времени",
+        "Сопоставить исполнявшуюся конфигурацию и набор расширений с закреплёнными исходниками"
+      ],
+      "evidence_basis": "Сверка точных записей ЖР после двух клиентских открытий, Windows и серверная платформа 8.3.27.2074. Общие сведения о механизме взяты из официальной документации.",
+      "related": [
+        "KB-CLIENT-REFRESH",
+        "KB-RAS-IDENTITY",
+        "KB-EVIDENCE-CAUSE"
+      ],
+      "sources": [
+        "1c-extensions-activation",
+        "1c-dev-guide-8327-extension-session"
+      ],
+      "lifecycle": {
+        "state": "active"
+      },
+      "depends_on": [],
+      "claims": [
+        {
+          "id": "deactivated",
+          "status": "documented",
+          "text": "Отключённое расширение может оставаться в ИБ. Платформа исключает его из применяемого набора.",
+          "applicability": "Сведения 1С о деактивации расширений.",
+          "sources": [
+            "1c-extensions-activation"
+          ]
+        },
+        {
+          "id": "session-bound-version",
+          "status": "documented",
+          "text": "Состав применённых расширений устанавливается при старте клиентского сеанса. Для уже открытого сеанса сохраняется подключённая при старте версия.",
+          "applicability": "1С:Предприятие 8.3.27, §30.7.1 руководства разработчика.",
+          "sources": [
+            "1c-dev-guide-8327-extension-session"
+          ]
+        }
+      ]
     }
   ],
   "open_conflicts": []

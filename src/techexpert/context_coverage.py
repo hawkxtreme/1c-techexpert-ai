@@ -193,7 +193,7 @@ def _jr_coverage(state, report, window, aliases):
     if report['kind'] != 'native-jr':
         return dict(status='unsupported_format')
     profile = report['result'].get('profile')
-    if profile not in (native_jr.PROFILE, native_jr.lgd.PROFILE):
+    if profile not in native_jr.SUPPORTED_PROFILES:
         return dict(status='unsupported_profile')
     journal = dict(profile=profile, snapshot_verified=False, availability='captured')
     try:

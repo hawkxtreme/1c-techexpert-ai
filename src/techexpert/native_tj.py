@@ -19,6 +19,9 @@ FORMATS = (FORMAT, JSON_FORMAT)
 JSON_ISO = 'json_iso'
 JSON_READER = 1
 PLATFORM_VERSION = '8.3.27.1989'
+WINDOWS_SERVER_VERSION = '8.3.27.2074'
+WINDOWS_SERVER_READER = 1
+PLATFORM_VERSIONS = (PLATFORM_VERSION, WINDOWS_SERVER_VERSION)
 MAX_INPUT_BYTES = 16 * 1024 * 1024
 MAX_REFERENCE_SCAN_BYTES = 256 * 1024 * 1024
 MAX_RECORDS = 100_000
@@ -57,15 +60,19 @@ def validate_profile(spec, path):
     format = spec.get('format')
     if format not in FORMATS:
         raise ValueError('format must select a supported native TJ representation')
-    for field, expected in (('platform_version', PLATFORM_VERSION), ('encoding', 'utf-8')):
-        if spec.get(field) != expected:
-            raise ValueError(f'{field} must be explicitly {expected}')
+    version = spec.get('platform_version')
+    if version not in PLATFORM_VERSIONS:
+        raise ValueError('platform_version must select a supported native TJ build')
+    if spec.get('encoding') != 'utf-8':
+        raise ValueError('encoding must be explicitly utf-8')
     placement = spec.get('placement')
     if not isinstance(placement, str) or placement not in ('folders', 'plain'):
         raise ValueError('placement must be folders or plain')
     timestamp_format = spec.get('timestamp_format')
     if not isinstance(timestamp_format, str) or timestamp_format not in HEADERS:
         raise ValueError('timestamp_format must be explicitly minute or iso, independently of placement')
+    if version == WINDOWS_SERVER_VERSION and (format, placement, timestamp_format) != (FORMAT, 'folders', 'minute'):
+        raise ValueError('8.3.27.2074 requires the hourly text TJ profile with process folders and minute timestamps')
     if format == JSON_FORMAT and (timestamp_format != 'iso' or spec.keys() & {'file_hour', 'rotation_hours'}):
         raise ValueError('native JSON TJ requires full local timestamps and an explicit UTC offset')
     result = {key: spec[key] for key in ('format', 'platform_version', 'encoding', 'placement', 'timestamp_format')}

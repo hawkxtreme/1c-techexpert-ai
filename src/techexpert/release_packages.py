@@ -21,6 +21,7 @@ CHECK_HISTORY_FORMAT = 'src/techexpert/assets/check-history-format.json'
 INVESTIGATION_TASK_FORMAT = 'src/techexpert/assets/investigation-task-format.json'
 OS_OBSERVATION_FORMAT = 'src/techexpert/assets/os-observation-format.json'
 JR_LGD_FORMAT = 'src/techexpert/assets/jr-lgd-format.json'
+NATIVE_JOURNAL_FORMAT = 'src/techexpert/assets/native-journal-format.json'
 FIX_VERIFICATION_FORMAT = 'src/techexpert/assets/fix-verification-format.json'
 APDEX_PREPARATION_FORMAT = 'src/techexpert/assets/apdex-preparation-format.json'
 TJ_REFERENCE_FORMAT = 'src/techexpert/assets/tj-reference-format.json'
@@ -28,6 +29,8 @@ TJ_JSON_FORMAT = 'src/techexpert/assets/tj-json-format.json'
 CONTEXT_DISCLOSURE_FORMAT = 'src/techexpert/assets/context-disclosure-format.json'
 CONTEXT_INTAKE_FORMAT = 'src/techexpert/assets/context-intake-format.json'
 CONTEXT_PROGRAM_FORMAT = 'src/techexpert/assets/context-program-format.json'
+GUI_DRAFT_FORMAT = 'src/techexpert/assets/gui-draft-format.json'
+PROFILE_SOURCE_TYPES_FORMAT = 'src/techexpert/assets/profile-source-types-format.json'
 MIB = 1024**2
 ARCHIVE_LIMIT = 16*MIB
 LIMITS = dict(max_depth=12, max_files=512, max_file_bytes=MIB, max_total_bytes=16*MIB)
@@ -140,13 +143,16 @@ def read_package(path):
         investigation_task_schemas=_additional_schemas(contents, listed, INVESTIGATION_TASK_FORMAT, 'investigation_task'),
         os_observation_schemas=_additional_schemas(contents, listed, OS_OBSERVATION_FORMAT, 'os_observation'),
         jr_lgd_schemas=_additional_schemas(contents, listed, JR_LGD_FORMAT, 'jr_lgd'),
+        native_journal_schemas=_additional_schemas(contents, listed, NATIVE_JOURNAL_FORMAT, 'native_journal_profiles'),
         fix_verification_schemas=_additional_schemas(contents, listed, FIX_VERIFICATION_FORMAT, 'fix_verification'),
         apdex_preparation_schemas=_additional_schemas(contents, listed, APDEX_PREPARATION_FORMAT, 'apdex_preparation'),
         tj_reference_schemas=_additional_schemas(contents, listed, TJ_REFERENCE_FORMAT, 'external_tj_windows'),
         tj_json_schemas=_additional_schemas(contents, listed, TJ_JSON_FORMAT, 'native_tj_json'),
         context_disclosure_schemas=_additional_schemas(contents, listed, CONTEXT_DISCLOSURE_FORMAT, 'context_disclosure'),
         context_intake_schemas=_additional_schemas(contents, listed, CONTEXT_INTAKE_FORMAT, 'context_intake'),
-        context_program_schemas=_additional_schemas(contents, listed, CONTEXT_PROGRAM_FORMAT, 'context_program'))
+        context_program_schemas=_additional_schemas(contents, listed, CONTEXT_PROGRAM_FORMAT, 'context_program'),
+         gui_draft_schemas=_additional_schemas(contents, listed, GUI_DRAFT_FORMAT, 'gui_drafts'),
+         profile_source_type_schemas=_additional_schemas(contents, listed, PROFILE_SOURCE_TYPES_FORMAT, 'profile_source_types'))
 
 
 def installed_inventory(root):

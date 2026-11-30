@@ -65,6 +65,37 @@ class WindowsNativeTests(unittest.TestCase):
                 with self.assertRaises(OSError):self.api.replace_shared_metadata(replacement,path)
             self.assertEqual(path.read_bytes(),b'old');self.assertEqual(replacement.read_bytes(),b'new')
 
+    def test_cleanup_short_name_alias_still_requires_the_reviewed_file(self):
+        import ctypes
+        from ctypes import wintypes
+        from hashlib import sha256
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve(strict=True)
+            selected = root / 'reviewed synthetic file.txt'
+            other = root / 'second synthetic file.txt'
+            data = b'reviewed content'
+            selected.write_bytes(data)
+            other.write_bytes(b'unrelated content')
+
+            get_short_name = self.api._kernel().GetShortPathNameW
+            get_short_name.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+            get_short_name.restype = wintypes.DWORD
+            output = ctypes.create_unicode_buffer(32768)
+            length = get_short_name(str(selected), output, len(output))
+            self.assertTrue(0 < length < len(output))
+            alternate_name = Path(output.value)
+            if alternate_name == selected:
+                self.skipTest('this volume did not provide a short alias')
+            self.assertEqual(alternate_name.resolve(strict=True), selected)
+
+            snapshots = []
+            self.api.snapshot_cleanup_file(alternate_name, max_bytes=len(data), timeout_seconds=5,
+                                           before_remove=snapshots.append)
+            self.assertEqual([row['sha256'] for row in snapshots], [sha256(data).hexdigest()])
+            self.assertFalse(selected.exists())
+            self.assertEqual(other.read_bytes(), b'unrelated content')
+
     def test_timeout_terminates_only_the_owned_job(self):
         with tempfile.TemporaryDirectory() as temp:
             result=self.api.run([sys.executable,'-c','import time;time.sleep(20)'],cwd=Path(temp),guard=lambda:None,timeout=.2)

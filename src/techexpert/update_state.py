@@ -5,17 +5,17 @@ import re
 import stat
 
 from . import check_history, context_excerpt, context_intake, context_program, fix_verification, investigation_progress, investigation_task, native_jr_sqlite, operation_state as fs, operations, os_observation, report_references
-from . import apdex_preparation
-from .context_disclosure import APDEX_VIEW, VIEW_READER_CAPABILITIES
+from . import apdex_preparation, client_episode, setup_drafts
+from .context_disclosure import APDEX_VIEW, CLIENT_VIEW, VIEW_READER_CAPABILITIES
 from .context_os_window import READER_CAPABILITY as OS_WINDOW_READER
 from .os_storage import READER_CAPABILITY as OS_STORAGE_READER
 from .os_process import READER_CAPABILITY as OS_PROCESS_READER
 from .inputs import InputError, json_value, read_snapshot
-from . import logcfg_observation, native_tj
+from . import logcfg_observation, native_jr, native_tj
 
 
 FORMATS = dict(profiles=[1,2], cases=[1], artifacts=[1,2], comparisons=[1],
-    investigations=[1,2], **{'custom-templates':[1], 'operations':[1], 'kernel-calls':[1]})
+    investigations=[1,2], **{'custom-templates':[1], 'operations':[1,2,3], 'kernel-calls':[1]})
 STATE_CONTRACT = dict(schema_version=1, family='techexpert-local-state', schemas=FORMATS)
 _ID = re.compile(r'[a-f0-9]{32}')
 _RUN = re.compile(r'[a-f0-9]{64}')
@@ -28,10 +28,11 @@ def supports(metadata, observed, *, case_retirement_schemas=(), report_retiremen
              tj_reference_schemas=(), tj_json_schemas=(), context_disclosure_schemas=(), context_intake_schemas=(),
              context_program_schemas=(), report_reference_schemas=(), investigation_progress_schemas=(),
              check_history_schemas=(), investigation_task_schemas=(), os_observation_schemas=(), jr_lgd_schemas=(),
-             fix_verification_schemas=(), apdex_preparation_schemas=()):
+             fix_verification_schemas=(), apdex_preparation_schemas=(), gui_draft_schemas=(),
+             profile_source_type_schemas=(), native_journal_schemas=()):
     contract = metadata['state_contract']
     if contract is None and metadata['version'] in ('0.34.0','0.35.0'):
-        contract = STATE_CONTRACT
+        contract = dict(STATE_CONTRACT, schemas=dict(FORMATS, operations=[1]))
     if (type(contract) is not dict or set(contract) != set(STATE_CONTRACT)
         or type(contract['schema_version']) is not int or contract['schema_version'] != 1
         or contract['family'] != STATE_CONTRACT['family'] or type(contract['schemas']) is not dict):
@@ -51,13 +52,16 @@ def supports(metadata, observed, *, case_retirement_schemas=(), report_retiremen
             and set(observed.get('investigation-task', ())) <= set(investigation_task_schemas)
             and set(observed.get('os-observation', ())) <= set(os_observation_schemas)
             and set(observed.get('jr-lgd', ())) <= set(jr_lgd_schemas)
+            and set(observed.get('native-journal-profiles', ())) <= set(native_journal_schemas)
             and set(observed.get('fix-verification', ())) <= set(fix_verification_schemas)
             and set(observed.get('apdex-preparation', ())) <= set(apdex_preparation_schemas)
             and set(observed.get('tj-reference-windows', ())) <= set(tj_reference_schemas)
             and set(observed.get('tj-json', ())) <= set(tj_json_schemas)
             and set(observed.get('context-disclosure', ())) <= set(context_disclosure_schemas)
             and set(observed.get('context-intake', ())) <= set(context_intake_schemas)
-            and set(observed.get('context-program', ())) <= set(context_program_schemas))
+            and set(observed.get('context-program', ())) <= set(context_program_schemas)
+            and set(observed.get('gui-drafts', ())) <= set(gui_draft_schemas)
+            and set(observed.get('profile-source-types', ())) <= set(profile_source_type_schemas))
 
 
 def _exists(path):
@@ -80,6 +84,7 @@ def inspect_state(state):
     schemas['investigation-task'] = set()
     schemas['os-observation'] = set()
     schemas['jr-lgd'] = set()
+    schemas['native-journal-profiles'] = set()
     schemas['fix-verification'] = set()
     schemas['apdex-preparation'] = set()
     schemas['tj-reference-windows'] = set()
@@ -87,6 +92,8 @@ def inspect_state(state):
     schemas['context-disclosure'] = set()
     schemas['context-intake'] = set()
     schemas['context-program'] = set()
+    schemas['gui-drafts'] = set()
+    schemas['profile-source-types'] = set()
     problems = []
     remaining_bytes = 64*1024**2
     remaining_entries = 8192
@@ -205,12 +212,20 @@ def inspect_state(state):
         if _exists(path):
             problems.append(dict(kind=kind,status='writer_or_interruption'))
 
+    def inspect_source_types(value):
+        from .profiles import SUPPLEMENTAL_SOURCE_TYPES
+
+        if value and any(row.get('type') in SUPPLEMENTAL_SOURCE_TYPES for row in value.get('sources', [])):
+            schemas['profile-source-types'].add(1)
+
     def inspect(state):
         profiles = state/'profiles'
         marker(profiles/'write.lock','profiles')
         for path in children(profiles):
             if path.name=='current.json' or re.fullmatch(r'[0-9]+\.json',path.name):
-                schema('profiles',document(path))
+                profile = document(path)
+                schema('profiles', profile)
+                inspect_source_types(profile)
 
         from .tj_reference import saved_reference_formats
         for kind in ('cases','artifacts','comparisons','investigations','custom-templates'):
@@ -229,11 +244,17 @@ def inspect_state(state):
                         report = document(path/'report.json')
                         schema(kind,report)
                         if kind == 'investigations':
+                            inspect_source_types(report.get('profile_snapshot'))
                             version = report_references.observed_format(report)
                             if version is not None:
                                 schemas['report-references'].add(version)
                             if 'stage_decision' in report:
                                 schemas['investigation-progress'].add(investigation_progress.FORMAT)
+                            if {'measurement', 'collection_budget'} & (report.get('observation_plan') or {}).keys():
+                                from .observation_settings import READER_CAPABILITY, validate_plan_options
+
+                                validate_plan_options(report['observation_plan'])
+                                schemas['investigation-progress'].add(READER_CAPABILITY)
                             if 'source_gaps' in report or (report.get('observation_plan') or {}).get('status')=='evidence_unavailable':
                                 from .occurrence_resume import READER_CAPABILITY, gaps
                                 gaps(report)
@@ -248,6 +269,10 @@ def inspect_state(state):
                         sources = [*report.get('sources', []), *report.get('source_acquisition', [])]
                         if any(source.get('format') == native_tj.JSON_FORMAT for source in sources):
                             schemas['tj-json'].add(native_tj.JSON_READER)
+                        if any(isinstance(source.get('profile'), dict)
+                               and source['profile'].get('platform_version') == native_tj.WINDOWS_SERVER_VERSION
+                               for source in sources):
+                            schemas['native-journal-profiles'].add(native_tj.WINDOWS_SERVER_READER)
                     if (kind == 'artifacts' and report.get('kind') == logcfg_observation.KIND
                             and report['result']['observation']['timestamp_profile'] == native_tj.JSON_ISO):
                         schemas['tj-json'].add(native_tj.JSON_READER)
@@ -255,17 +280,23 @@ def inspect_state(state):
                             and 'process_search' in report['result']):
                         search = report['result']['process_search']
                         schemas['context-intake'].add(logcfg_observation.FILE_LOOKUP_CAPABILITY if 'file_binding' in search else 9)
-                    if (kind=='artifacts' and report.get('kind')=='native-jr'
-                            and report['result'].get('profile')==native_jr_sqlite.PROFILE):
-                        schemas['jr-lgd'].add(native_jr_sqlite.READER_FORMAT)
+                    if kind == 'artifacts' and report.get('kind') == 'native-jr':
+                        profile = report['result'].get('profile')
+                        if profile == native_jr_sqlite.PROFILE:
+                            schemas['jr-lgd'].add(native_jr_sqlite.READER_FORMAT)
+                        elif profile == native_jr.WINDOWS_SERVER_PROFILE:
+                            schemas['native-journal-profiles'].add(native_jr.WINDOWS_SERVER_READER)
                     if kind=='artifacts' and report.get('kind')==fix_verification.KIND:
                         schemas['fix-verification'].add(fix_verification.reader_format(report))
                     if kind == 'artifacts' and report.get('kind') == apdex_preparation.KIND:
                         schemas['apdex-preparation'].add(apdex_preparation.reader_format(report))
+                    if (kind=='artifacts' and report.get('kind')=='client_ui'
+                            and report['result'].get('profile')==client_episode.PROFILES[2]):
+                        schemas['context-disclosure'].add(client_episode.FORM_READER_CAPABILITY)
                     if kind == 'artifacts' and report.get('kind') == 'apdex' and report['result'].get('target_seconds') is None:
                         schemas['apdex-preparation'].add(apdex_preparation.READER_FORMAT)
                     if kind == 'artifacts' and report.get('kind') == context_excerpt.KIND:
-                        schemas['context-disclosure'].add(context_excerpt.READER_CAPABILITY)
+                        schemas['context-disclosure'].add(context_excerpt.reader_capability(report))
                         if fs.writer_active(folder):
                             problems.append(dict(kind='context-excerpt', id=folder.name, status='active'))
                     if kind=='artifacts' and report.get('kind')=='os_metrics' and 'process_io' in report['result']:
@@ -310,6 +341,21 @@ def inspect_state(state):
                 schema('investigation-report-retirements', receipt)
                 if receipt['status'] == 'cleanup_pending':
                     problems.append(dict(kind='reports', id=folder.name, status='cleanup_pending'))
+        from .telegram_export import ACCOUNT_SNAPSHOT_DIRECTORY, HTML_SNAPSHOT_DIRECTORY, SNAPSHOT_DIRECTORY
+        for folder in children(state / 'hypothesis-sources'):
+            if not folder.is_dir() or not _ID.fullmatch(folder.name):
+                raise InputError('unexpected Telegram source registry entry')
+            for name, capability in (
+                (SNAPSHOT_DIRECTORY, context_excerpt.CHAT_READER_CAPABILITY),
+                (ACCOUNT_SNAPSHOT_DIRECTORY, context_excerpt.CHAT_ACCOUNT_READER_CAPABILITY),
+                (HTML_SNAPSHOT_DIRECTORY, context_excerpt.CHAT_HTML_READER_CAPABILITY),
+            ):
+                snapshots = folder / name
+                if _exists(snapshots):
+                    if not snapshots.is_dir():
+                        raise InputError('unexpected Telegram snapshot storage')
+                    schemas['context-disclosure'].add(capability)
+
         from .context_policy import stored_policy
         for folder in children(state / 'context-disclosure' / 'policies'):
             if not _RUN.fullmatch(folder.name):
@@ -323,6 +369,21 @@ def inspect_state(state):
                     schemas['context-disclosure'].add(VIEW_READER_CAPABILITIES[APDEX_VIEW])
                 if 'os' in policy['categories']:
                     schemas['context-disclosure'].add(OS_WINDOW_READER)
+                if 'client' in policy['categories']:
+                    schemas['context-disclosure'].add(VIEW_READER_CAPABILITIES[CLIENT_VIEW])
+        for path in children(state / setup_drafts.ROOT.parent):
+            if path.suffix == '.json' and _ID.fullmatch(path.stem):
+                inspect_source_types(document(path, setup_drafts.MAX_BYTES).get('profile'))
+        for folder in children(state / setup_drafts.ROOT):
+            if not folder.is_dir() or (folder.name != 'environment' and not _ID.fullmatch(folder.name)):
+                raise InputError('unexpected setup draft scope')
+            if fs.writer_active(folder):
+                problems.append(dict(kind='gui-drafts', status='active'))
+            latest = setup_drafts.read_latest(folder, read=document)
+            if latest is not None:
+                schema('gui-drafts', latest)
+                inspect_source_types(latest['form'].get('editor_profile'))
+                inspect_source_types(latest['form'].get('view'))
         marker(state/'incident-drafts/write.lock','incident-drafts')
         for folder in children(state/'incident-drafts'):
             if _ID.fullmatch(folder.name):

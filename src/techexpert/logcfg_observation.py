@@ -141,7 +141,7 @@ def _filters(nodes, rule):
                 opaque += 1
                 continue
             named = {node['attrs']['value'].upper() for node in nested
-                     if node['name'] == NS + 'eq' and node['attrs']['property'] == 'name'} & EVENT_NAMES
+                     if node['name'] == NS + 'eq' and node['attrs']['property'].casefold() == 'name'} & EVENT_NAMES
             if len(nested) == 1:
                 names.update(named)
             else:
@@ -162,7 +162,8 @@ def _describe(document, source, target, info):
     if rule is None:
         return None
     configured = source['settings']
-    known_version = configured.get('platform_version') == native_tj.PLATFORM_VERSION
+    version = configured.get('platform_version')
+    known_version = version in native_tj.PLATFORM_VERSIONS
     settings, defaults = _settings(rule['attrs'], known_version)
     events, properties = _filters(document['nodes'], rule)
     unsupported = rule['attrs'].keys() - ATTRIBUTES
@@ -172,6 +173,8 @@ def _describe(document, source, target, info):
         info['reader_status'] = 'version_unsupported' if configured.get('platform_version') else 'version_required'
         return location
     reader = {'text': HOURLY_MINUTE, 'json': native_tj.JSON_ISO}.get(settings['format'])
+    if version == native_tj.WINDOWS_SERVER_VERSION and reader != HOURLY_MINUTE:
+        return location
     layout = (settings['placement'], settings['rotation'], settings.get('rotation_hours'), settings['compression'])
     if reader and not unsupported and not events['unrecognized_children'] and layout == ('folders', 'period', 1, 'none'):
         if (configured.get('placement') not in (None, '', 'folders')

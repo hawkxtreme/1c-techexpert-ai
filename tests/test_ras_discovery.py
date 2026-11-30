@@ -1,4 +1,5 @@
 """A selected RAS scope supplies configuration candidates, not data access."""
+import json
 import unittest
 from copy import deepcopy
 from unittest.mock import patch
@@ -114,6 +115,94 @@ class RasDiscoveryTests(unittest.TestCase):
         self.assertEqual(connection['settings']['docker_container'],'selected-rac-container')
         self.assertEqual(base['mode_origin']['origin'],'ras_selected_infobase_info')
         self.assertEqual(result['source_suggestions'][0]['namespace'],'selected-rac-container')
+
+    def windows_catalogue(self):
+        self.texts['servers'] = (f'server : {NODE}\nagent-host : app.invalid\nagent-port : 1540\ncluster-port : 1541\n'
+                                 f'\nserver : {OTHER}\nagent-host : other.invalid\nagent-port : 2540\ncluster-port : 1541\n')
+        self.texts['processes'] = (f'process : {NODE}\nhost : app.invalid\nport : 1560\npid : 9001\n'
+                                   'started-at : 2026-11-26T01:00:00\nrunning : yes\n'
+                                   f'\nprocess : {OTHER}\nhost : other.invalid\nport : 2560\npid : 9002\n'
+                                   'started-at : 2026-11-26T01:00:00\nrunning : yes\n')
+        platform = patch('src.techexpert.windows_cluster.require_platform', return_value='app.invalid')
+        platform.start()
+        self.addCleanup(platform.stop)
+
+    def windows_properties(self):
+        return discovery.inspect_ras('app.invalid:1545', cluster=C, infobase=IB, properties_via='windows-com')
+
+    def windows_response(self, argv, **kwargs):
+        self.assertEqual(argv[-2], '-Command')
+        self.assertNotIn('orders_sql', argv[-1])
+        self.assertEqual(json.loads(kwargs['input_data']),
+                         dict(host='app.invalid', name='orders', cluster_port=1541, agent_port=1540,
+                              ports=[1560], connector_build='8.3.27.2074'))
+        self.assertLessEqual(kwargs['timeout'], 23)
+        properties = {'dbms':'MSSQLServer', 'db-server':'db.invalid', 'db-name':'orders_sql'}
+        return 0, json.dumps(dict(status='observed', worker_port=1560, properties=properties)).encode(), b''
+
+    def test_windows_properties_keep_scoped_evidence_and_suggest_sql_for_selected_base(self):
+        from src.techexpert.profile_resources import compose_profile, effective_profile
+        from src.techexpert.registrations import validate_registration
+
+        self.windows_catalogue()
+        self.texts['infobases'] += f'\ninfobase : {OTHER}\nname : other-orders\n'
+        found = discovery.inspect_ras('app.invalid:1545', cluster=C)
+        original = compose_profile(None, dict(schema_version=1,name='RAS',bases=found['bases'],sources=[]),
+                                   base_registrations=found['registrations'], discovery_resources=found['resources'])['profile']
+        self.calls.clear()
+        with patch('src.techexpert.windows_cluster.run_bounded', side_effect=self.windows_response):
+            properties = self.windows_properties()
+        self.assertEqual([call[0] for call in self.calls], ['clusters','infobases','servers','processes'] * 2)
+        self.assertNotIn('other-orders', str(properties))
+        bid = properties['bases'][0]['id']
+        record, = properties['registrations'][bid]
+        self.assertEqual(record['kind'], 'windows_com_info')
+        self.assertEqual(record['windows_observation']['worker_port'], 1560)
+        self.assertEqual(record['windows_observation']['worker_id'], NODE)
+        self.assertEqual(record['properties']['infobase'], IB)
+        result = compose_profile(original, effective_profile(original), base_registrations=properties['registrations'])
+        suggestion, = result['source_suggestions']
+        self.assertEqual(suggestion['basis'], 'reported_windows_com_info')
+        self.assertEqual(suggestion['base_ids'], [bid])
+        self.assertEqual(suggestion['settings']['databases'], {bid:'orders_sql'})
+        self.assertEqual(suggestion['port_basis'], 'default_requires_confirmation')
+        self.assertFalse(suggestion['connected'])
+        self.assertEqual(result['profile']['sources'], [])
+        self.texts['infobase_info'] = (f'infobase : {OTHER}\nname : other-orders\n'
+                                      'dbms : MSSQLServer\ndb-server : db.invalid\ndb-name : other_sql\n')
+        other = discovery.inspect_ras('app.invalid:1545', cluster=C, infobase=OTHER)
+        joined = compose_profile(result['profile'], effective_profile(result['profile']),
+                                 base_registrations=other['registrations'])
+        combined, = joined['source_suggestions']
+        self.assertEqual(combined['basis'], 'reported_cluster_properties')
+        self.assertEqual(combined['settings']['databases'], {bid:'orders_sql', other['bases'][0]['id']:'other_sql'})
+        rid = next(c['id'] for c in result['profile']['connections'] if c['kind']=='rac')
+        updated = compose_profile(result['profile'], effective_profile(result['profile']),
+                                  connection_edits={rid:dict(address='new.invalid:1545')})
+        self.assertEqual(updated['source_suggestions'], [])
+        tampered = deepcopy(record)
+        tampered['properties']['db-name'] = 'changed'
+        with self.assertRaisesRegex(InputError, 'differs from its selected observation'):
+            validate_registration(tampered)
+
+    def test_windows_properties_refuse_ambiguous_name_before_starting_com(self):
+        self.windows_catalogue()
+        self.texts['infobases'] += f'\ninfobase : {OTHER}\nname : Orders\n'
+        with patch('src.techexpert.windows_cluster.run_bounded') as com:
+            with self.assertRaisesRegex(InputError, 'неоднозначное имя'):
+                self.windows_properties()
+        com.assert_not_called()
+
+    def test_windows_properties_refuse_replaced_worker_after_read(self):
+        self.windows_catalogue()
+
+        def read(argv, **kwargs):
+            self.texts['processes'] = self.texts['processes'].replace('pid : 9001', 'pid : 9003')
+            return self.windows_response(argv, **kwargs)
+
+        with patch('src.techexpert.windows_cluster.run_bounded', side_effect=read):
+            with self.assertRaisesRegex(InputError, 'рабочий процесс изменились'):
+                self.windows_properties()
 
     def test_public_incident_preview_masks_retained_ras_metadata_after_override(self):
         import tempfile

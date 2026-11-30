@@ -58,19 +58,26 @@ class SQLServerOperationTests(unittest.TestCase):
     def test_public_sql_excerpt_omits_statement_literals_and_private_sql_names(self):
         import json
         from test_incident_drafts import IncidentDraftTests
-        from src.techexpert.artifacts import save_artifact
+        from src.techexpert.artifacts import artifact_evidence, display_report, load_artifact, save_artifact
         from src.techexpert.investigations import revise
         from src.techexpert import incident_drafts
         inv=IncidentDraftTests().investigation(self.state)
         meta=dict(server_name='PrivateSqlHost',machine_name='PrivateMachine',instance_name='PrivateInstance',login_name='PrivateLogin')
-        doc=dict(metadata=meta,rows=[dict(batch_text="SELECT customer FROM private_table WHERE name=N'PrivateCustomer'",program_name='PrivateApplication')])
+        doc=dict(query_text_projection='sql-shape-v1',metadata=meta,rows=[dict(batch_text="SELECT customer FROM private_table WHERE name=N'PrivateCustomer'",program_name='PrivateApplication')])
         report=save_artifact(self.state,'sqlserver',{},[('sqlserver-response.json',json.dumps(doc).encode())],doc)
+        self.assertNotIn('PrivateCustomer', json.dumps(display_report(report)))
+        self.assertNotIn('private_table', json.dumps(display_report(report)))
+        with self.assertRaisesRegex(ValueError, 'Review the historical SQL evidence'):
+            artifact_evidence(self.state, report['artifact_id'], 's1')
         attachment=dict(id='A-SQL',kind='artifact',target_id=report['artifact_id'])
         inv=revise(self.state,inv['investigation_id'],dict(attachments=inv['attachments']+[attachment],
             evidence=inv['evidence']+[dict(id='E-SQL',attachment='A-SQL',record='s1')]),expected_revision=2)
         preview=incident_drafts.prepare(self.state,inv['investigation_id'],evidence_ids=['E-SQL']);text=json.dumps(preview)
         for value in (*meta.values(),'PrivateApplication','PrivateCustomer','private_table'):
             self.assertNotIn(value,text)
+        self.assertIn('retained_row_count', text)
+        self.assertEqual(inv['evidence'][-1]['proof']['sha256'], report['sources'][0]['sha256'])
+        self.assertEqual(load_artifact(self.state, report['artifact_id']), report)
 
 
 if __name__=='__main__':unittest.main()

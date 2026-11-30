@@ -4,7 +4,7 @@ import hashlib
 import json
 
 from .inputs import InputError
-from .knowledge import ID,card_review,digest,load_library,validate_card_annotations,validate_environment
+from .knowledge import ID,card_review,digest,load_library,source_basis,validate_card_annotations,validate_environment
 
 ERRORS=(OSError,ValueError,TypeError,KeyError,AttributeError,RecursionError)
 
@@ -110,7 +110,7 @@ def review_use(state_dir,artifact_id,*,root=None,environment=None):
             for source in item.get('sources_metadata',[]):
                 sid=source['id'];now=library['sources'].get(sid)
                 if now is None:reasons.append(dict(code='source_missing_from_current_revision',card=cid,source=sid))
-                elif {k:v for k,v in now.items() if k not in ('link','checked_at')}!={k:v for k,v in source.items() if k not in ('link','checked_at')}:
+                elif source_basis(now)!=source_basis(source):
                     reasons.append(dict(code='source_metadata_changed',card=cid,source=sid))
         changes[cid]=dict(reasons=reasons,link_warnings=links)
     output=[]

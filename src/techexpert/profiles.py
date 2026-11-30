@@ -2,13 +2,14 @@
 from contextlib import contextmanager
 import hashlib
 import json
+import math
 import os
 import platform
 import re
 import shutil
 import sys
 import uuid
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from . import __version__
 from .inputs import InputError, read_snapshot, json_value
@@ -20,9 +21,14 @@ class ProfileRevisionConflict(InputError):
 
 
 _CURRENT_PROFILE = object()
+SUPPLEMENTAL_SOURCE_TYPES = ('client', 'apdex')
+SOURCE_TYPES = ('tj', 'jr', 'source', 'sql', 'os', 'rac', *SUPPLEMENTAL_SOURCE_TYPES)
 
 
 def doctor(state_dir=None):
+    from .client_endpoint import SUPPORTED_BUILDS
+    from .client_episode import TESTPILOT_VERSION
+
     installations = []
     if os.name == 'nt':
         for root in (Path(os.environ.get('ProgramFiles', 'C:/Program Files')) / '1cv8',
@@ -37,7 +43,7 @@ def doctor(state_dir=None):
                 onec_installations=installations,
                 commands={x: shutil.which(x) for x in ('git', 'rac', 'ras', 'ssh', 'psql', 'sqlcmd')},
                 capabilities=dict(sc01_normalized_evidence='ready', synthetic_demo='ready',
-                                  source_profile='ready', native_tj='text_8.3.27.1989_only',
+                                  source_profile='ready', native_tj='8.3.27.1989; hourly_folder_text_8.3.27.2074',
                                   job_correlation='controlled_file_job_markers_8.3.27.1989_only', native_jr='sequential_lgf_lgp_8.3.27.1989; standalone_lgd_eventlog_v1',
                                   order_load='controlled_windows_file_8.3.27.1989_only',
                                   fix_comparison='sc01_order_load_five_pairs_only',
@@ -47,7 +53,7 @@ def doctor(state_dir=None):
                                   apdex='normalized_measurements_only',source_snapshot='bounded_xml_bsl_catalog_or_local_git_commit',
                                   source_export='windows_file_8.3.27.1989_private_copy_editable_main_only',
                                   knowledge='bundled_offline_linked_cards',client_episode='normalized_testpilot_or_manual_import',
-                                  testpilot='windows_thin_8.3.27.1989_external_1.9.2_environment; endpoint_not_checked'))
+                                  testpilot=f"windows_thin_{','.join(SUPPORTED_BUILDS)}_external_{TESTPILOT_VERSION}_environment; endpoint_not_checked"))
 
 
 def read_starter(path):
@@ -93,9 +99,9 @@ def _validate_legacy_profile(value):
         if not isinstance(source, dict) or set(source)-{'id','type','path','host','base_ids','status','settings'}:
             raise InputError('invalid source properties')
         sid, kind = field(source,'id',80), source.get('type')
-        path=field(source,'path',empty=kind in ('os','rac','sql'))
+        path=field(source,'path',empty=kind in ('os','rac','sql','client'))
         linked = source.get('base_ids')
-        if sid in source_ids or kind not in ('tj','jr','source','sql','os','rac'):
+        if sid in source_ids or kind not in SOURCE_TYPES:
             raise InputError('duplicate source id or unknown type')
         if not isinstance(linked,list) or not linked or any(not isinstance(x,str) or x not in ids for x in linked) or len(set(linked))!=len(linked):
             raise InputError('source must link existing bases')
@@ -110,7 +116,10 @@ def _validate_legacy_profile(value):
         if kind in ('tj','jr') and settings.get('transport')=='sftp':
             from .profile_ssh import journal
             journal(path,field(source,'host',256),settings)
-        clean_sources.append(dict(id=sid,type=kind,path=path,host=field(source,'host',256,empty=True),base_ids=linked,
+        host = field(source, 'host', 256, empty=True)
+        if kind == 'client' and (path or host):
+            raise InputError('TestClient uses only the prepared local loopback port.')
+        clean_sources.append(dict(id=sid,type=kind,path=path,host=host,base_ids=linked,
                                   status='not_checked',settings=settings))
         source_ids.add(sid)
     return dict(schema_version=1,name=name,bases=clean_bases,sources=clean_sources,capability_status='configured_not_connected')
@@ -123,7 +132,9 @@ def validate_source_settings(kind,value,base_ids):
         'rac':{'executable','docker_container','credential_ref'},
         'tj':{'platform_version','utc_offset','placement','timestamp_format','transport','port','identity_file','known_hosts_file'},
         'jr':{'platform_version','utc_offset','transport','port','identity_file','known_hosts_file'},
-        'source':{'kind','ref','match_status'}}
+        'source':{'kind','ref','match_status'},
+        'client':{'port','python','platform_build'},
+        'apdex':{'operation','methodology_revision','target_seconds'}}
     if not isinstance(value,dict) or set(value)-fields[kind]:raise InputError('unsupported '+kind+' settings')
     result={}
     for key,item in value.items():
@@ -132,7 +143,7 @@ def validate_source_settings(kind,value,base_ids):
                 or any(not isinstance(v,str) or not re.fullmatch(r'[\w][\w.-]{0,127}',v) for v in item.values())):
                 raise InputError('SQL database map requires plain database names for linked bases')
             result[key]=dict(item)
-        elif key in ('duration_seconds','interval_seconds','max_bytes','port','use_ssl'):
+        elif key in ('duration_seconds','interval_seconds','max_bytes','port','use_ssl','target_seconds'):
             result[key]=item
         else:
             if (not isinstance(item,str) or len(item)>2048 or any(ord(c)<32 for c in item)
@@ -149,6 +160,28 @@ def validate_source_settings(kind,value,base_ids):
             raise InputError('invalid SQL engine or port')
         if result.get('database') and not re.fullmatch(r'[\w][\w.-]{0,127}',result['database']):
             raise InputError('SQL database must be a plain name')
+    if kind == 'client':
+        from .client_endpoint import SUPPORTED_BUILDS
+
+        if len(base_ids) != 1:
+            raise InputError('A prepared TestClient belongs to one selected infobase.')
+        port = result.get('port')
+        if type(port) is not int or not 1 <= port <= 65535:
+            raise InputError('Select the prepared local TestClient port.')
+        python = PureWindowsPath(result.get('python', ''))
+        if (not python.is_absolute() or python.anchor.startswith('\\\\') or '..' in python.parts
+            or python.name.casefold() not in ('python.exe', 'python3.exe')):
+            raise InputError('Select the absolute local Windows Python executable for Testpilot.')
+        if 'platform_build' in result and result['platform_build'] not in SUPPORTED_BUILDS:
+            raise InputError('Select an admitted TestClient build or leave it unspecified.')
+    if kind == 'apdex':
+        if any(not result[key].strip() or len(result[key]) > 256
+               for key in ('operation', 'methodology_revision') if key in result):
+            raise InputError('APDEX operation and methodology revision require non-empty labels.')
+        target = result.get('target_seconds')
+        if 'target_seconds' in result and (type(target) not in (int, float)
+                                           or not 0 < target <= 31536000 or not math.isfinite(target)):
+            raise InputError('Select a positive APDEX target of at most one year.')
     if kind=='source' and (result.get('kind','catalog') not in ('catalog','git') or result.get('match_status','unknown') not in ('unknown','confirmed','mismatch','partial')):
         raise InputError('invalid source kind or match status')
     if kind in ('tj','jr'):
@@ -157,9 +190,10 @@ def validate_source_settings(kind,value,base_ids):
     return result
 
 
-def discover_ras(endpoint,*,executable='rac',docker_container=None,cluster=None,infobase=None):
+def discover_ras(endpoint,*,executable='rac',docker_container=None,cluster=None,infobase=None,properties_via='ras'):
     from .discovery import inspect_ras
-    return inspect_ras(endpoint,executable=executable,docker_container=docker_container,cluster=cluster,infobase=infobase)
+    return inspect_ras(endpoint,executable=executable,docker_container=docker_container,cluster=cluster,infobase=infobase,
+                       properties_via=properties_via)
 
 
 def check_profile(value):
@@ -179,6 +213,12 @@ def check_profile(value):
             remote_git=kind=='source' and source['settings'].get('kind')=='git' and re.match(r'^(https://|git@|ssh://)',source['path'])
             if remote_git:status='requires_explicit_git_snapshot';detail='Git is configured; no clone/fetch was started.'
             else:status='requires_explicit_path_check';detail='Path configured; existence, access and contents require an explicit adapter run. No filesystem access attempted.'
+        elif kind == 'client':
+            status = 'requires_explicit_client_endpoint_check'
+            detail = 'Указан подготовленный TestClient. Проверить локальный порт можно отдельным действием.'
+        elif kind == 'apdex':
+            status = 'requires_explicit_apdex_check'
+            detail = 'Указан файл замеров. Проверьте вход и состав операций отдельным действием.'
         elif kind=='os':
             status='local_collector_available' if source['settings']['transport']=='local' and platform.system() in ('Windows','Linux') else 'remote_prerequisites_not_checked'
             detail='Plan only: no collection, service installation or permission change.'

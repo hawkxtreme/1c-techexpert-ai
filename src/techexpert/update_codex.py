@@ -11,7 +11,10 @@ from .processes import run_bounded
 from .release_packages import PLUGIN, version_number
 
 
-SUPPORTED_CODEX = 'codex-cli 0.164.0'
+SUPPORTED_CODEX_VERSIONS = (
+    'codex-cli 0.164.0',
+    'codex-cli 0.171.0-alpha.13.2',
+)
 _ENV = {'SYSTEMROOT','WINDIR','PATH','PATHEXT','APPDATA','LOCALAPPDATA','USERPROFILE','HOME',
         'USERNAME','COMPUTERNAME','TEMP','TMP','LANG','LC_ALL'}
 _FIELDS = {'release_id','expected_selection','observed_cache','observed_registration','profile','maintenance_window','activation_id'}
@@ -150,9 +153,10 @@ def _command(profile):
         answer = data.decode('utf-8')
         return answer.strip() if plain else json_value(answer,reject_duplicates=True)
 
-    if call('--version',plain=True)!=SUPPORTED_CODEX:
-        raise InputError('this local activation profile requires '+SUPPORTED_CODEX)
-    return call
+    version = call('--version', plain=True)
+    if version not in SUPPORTED_CODEX_VERSIONS:
+        raise InputError('this local activation profile requires ' + ' or '.join(SUPPORTED_CODEX_VERSIONS))
+    return call, version
 
 
 def _marketplace(command, root):
@@ -168,7 +172,7 @@ def _marketplace(command, root):
     return bool(names)
 
 
-def _verified_install(state, plan, profile, record, command, journal):
+def _verified_install(state, plan, profile, record, command, journal, *, codex_version):
     release_id = plan['release_id']
     root = updates._root(state)
     retained = _saved_python_cache(journal,plan.get(_CACHE_FIELD))
@@ -177,7 +181,7 @@ def _verified_install(state, plan, profile, record, command, journal):
         raise InputError('Codex installation outcome is unresolved; retain the interrupted activation')
     result = dict(status='installed',installation_verified=True,runtime_reload_observed=False,
         installed_root=str(_cache(profile)/record['metadata']['version']),codex_profile=str(profile),
-        codex_version=SUPPORTED_CODEX,**updates._presentation(state,record))
+        codex_version=codex_version,**updates._presentation(state,record))
     if retained is not None:
         result['retained_python_cache'] = retained
     return result
@@ -199,12 +203,12 @@ def install(state, plan, *, expected_sha256):
     record = updates._staged(state,release_id)
     with fs.writer(root):
         updates._space(profile)
-        command = _command(profile)
+        command, codex_version = _command(profile)
         if journal.exists():
             saved = fs.read(journal/'plan.json',65536)
             if saved!=plan:
                 raise InputError('activation has an incomplete or mismatched plan')
-            verified = _verified_install(state,plan,profile,record,command,journal)
+            verified = _verified_install(state,plan,profile,record,command,journal,codex_version=codex_version)
             if not (journal/'result.json').exists():
                 fs.write(journal/'result.json',verified)
             return dict(verified,replayed=True)
@@ -245,6 +249,6 @@ def install(state, plan, *, expected_sha256):
             if (type(reply) is not dict or reply.get('pluginId')!=updates.SELECTOR or reply.get('version')!=record['metadata']['version']
                 or fs.safe(reply['installedPath'])!=expected):
                 raise InputError('Codex install reply does not match the selected package and profile')
-        result = _verified_install(state,plan,profile,record,command,journal)
+        result = _verified_install(state,plan,profile,record,command,journal,codex_version=codex_version)
         fs.write(journal/'result.json',result)
         return dict(result,replayed=False)

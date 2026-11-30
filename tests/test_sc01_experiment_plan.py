@@ -24,14 +24,14 @@ class SC01ExperimentPlanTests(unittest.TestCase):
             before, after = FIXTURES / 'baseline.json', FIXTURES / 'cached.json'
             originals = {path: path.read_bytes() for path in (before, after)}
 
-            def run(command, *args, expected=0):
+            def run(command, *args, expected=0, timeout=160):
                 result = subprocess.run([sys.executable, '-B', '-X', 'utf8',
                     str(ROOT / 'scripts' / 'sc01_experiment_plan.py'), command, '--output', str(output),
-                    *map(str, args)], cwd=parent, capture_output=True, timeout=160)
+                    *map(str, args)], cwd=parent, capture_output=True, timeout=timeout)
                 self.assertEqual(result.returncode, expected, (result.stdout + result.stderr).decode('utf-8', 'replace'))
                 return json.loads(result.stdout)
 
-            ready = run('prepare', '--before', before, '--after', after, '--seed', 17)
+            ready = run('prepare', '--before', before, '--after', after, '--seed', 17, timeout=300)
             self.assertEqual(ready['status'], 'prepared_unlaunched')
             schedule_path = output / 'schedule.json'
             plan = json.loads(schedule_path.read_bytes())

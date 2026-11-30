@@ -24,7 +24,7 @@ WINDOW=dict(start='2026-11-18T09:01:00+03:00',end='2026-11-18T09:02:00+03:00')
 class GenericTJTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
-        self.root=Path(self.temp.name);self.state=self.root/'state';self.log=self.root/'journal.log';self.log.write_bytes(RAW)
+        self.root=Path(self.temp.name).resolve();self.state=self.root/'state';self.log=self.root/'journal.log';self.log.write_bytes(RAW)
         self.manifest=self.root/'input.json';self.doc=dict(schema=2,origin='provided',symptom='Document save is slow',sources=[dict(PROFILE,path=str(self.log))])
         self.write(self.doc)
 

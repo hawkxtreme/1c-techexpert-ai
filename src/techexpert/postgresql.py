@@ -4,6 +4,7 @@ import json
 import os
 import re
 
+from . import sql_text
 from .artifacts import save_artifact
 from .inputs import InputError,json_value
 from .processes import run_bounded,CommandStopped
@@ -88,13 +89,9 @@ def observe(state_dir,client,operation,*,should_stop=None):
         if isinstance(value,list):return [clean(item) for item in value]
         if isinstance(value,dict):return {key:clean(item) for key,item in value.items()}
         return value
-    def clean_bytes(raw):
-        nonlocal redacted
-        if not secret:return raw
-        for value in sorted({secret,json.dumps(secret,ensure_ascii=False)[1:-1],json.dumps(secret,ensure_ascii=True)[1:-1]},key=len,reverse=True):
-            encoded=value.encode('utf-8')
-            if encoded and encoded in raw:redacted=True;raw=raw.replace(encoded,b'[redacted operator credential]')
-        return raw
+    def mentions_secret(raw):
+        return bool(secret and any(item.encode('utf-8') in raw for item in (
+            secret, json.dumps(secret, ensure_ascii=False)[1:-1], json.dumps(secret, ensure_ascii=True)[1:-1])))
     stopped=None
     try:
         code,data,error=(client.execute(operation,should_stop=should_stop) if should_stop is not None else client.execute(operation))
@@ -112,11 +109,16 @@ def observe(state_dir,client,operation,*,should_stop=None):
         except (ValueError,UnicodeError,RecursionError):code=1;invalid_response=True;response=None
         if not code:
             response=clean(response)
-            if redacted:data=json.dumps(response,ensure_ascii=False,allow_nan=False).encode('utf-8')
-    if code:data=clean_bytes(data)
-    error=clean_bytes(error)
-    sources=[('postgresql-response.json' if not code else 'postgresql-response.txt',data)]
-    if error:sources.append(('postgresql-diagnostics.txt',error))
+            response['rows'] = sql_text.rows(response['rows'], 'postgresql')
+    redacted = redacted or mentions_secret(data) or mentions_secret(error)
+    reason = ('command_' + stopped if stopped else 'invalid_or_unsupported_response' if invalid_response
+              else sql_text.reason(error)) if code else None
+    if code:
+        sources = [('postgresql-diagnostic.json', sql_text.diagnostic(data, error, reason))]
+    else:
+        sources = [('postgresql-response.json', json.dumps(response, ensure_ascii=False, allow_nan=False).encode('utf-8'))]
+        if error:
+            sources.append(('postgresql-diagnostic.json', sql_text.diagnostic(b'', error, 'driver_diagnostics_reported')))
     cumulative=operation in ('database_stats','statements')
     result=dict(operation=operation,connection_scope=client.scope,status='cancelled' if stopped=='cancelled' else 'unavailable' if code else 'observed',
         rows=None,started_at=started,finished_at=datetime.now(timezone.utc).isoformat(),
@@ -128,11 +130,12 @@ def observe(state_dir,client,operation,*,should_stop=None):
             'Cumulative statistics span resets/restarts and cannot locate individual past events.',
             'Timing counters can be zero because timing was disabled; current configuration does not prove past configuration.',
             'Statements requires already enabled pg_stat_statements with public views. This adapter never enables it.',
-            'Only the fixed SELECT catalogue runs in a read-only transaction; query text may contain private application data.'],
+            'The fixed SELECT catalogue runs read-only. Query projections retain SQL structure and anonymous ordinal identifiers.'],
         operator_credential_redacted=redacted,
-        credential_filter_scope='Known PGPASSWORD values; other libpq credential profiles require separate verification.')
+        credential_filter_scope='Selected PGPASSWORD and projected SQL structure. Driver diagnostics use fixed reasons and byte counts.',
+        query_text_projection=sql_text.PROFILES['postgresql'])
     if not code:
         result.update(rows=response['rows'],database=response.get('database'),captured_at=response.get('captured_at'))
         result['rows_may_be_truncated']=len(response['rows'])>=result['limits']['max_rows']
-    else:result['reason']='command_'+stopped if stopped else 'invalid_or_unsupported_response' if invalid_response else 'connection_permission_or_capability_error; inspect private diagnostics'
+    else:result['reason']=reason
     return save_artifact(state_dir,'postgresql',dict(operation=operation,**client.scope),sources,result)

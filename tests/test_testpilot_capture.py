@@ -14,6 +14,59 @@ from src.techexpert.processes import CommandStopped
 from test_client_episode import document
 
 
+ROW_NAVIGATION=dict(current_row=dict(list_form='Справочник.Products.Форма.List',table='Products',
+                                     column='ProductName'),ready_form='Справочник.Products.Форма.Item')
+
+
+class CatalogueClient:
+    connection_id='example'
+    list_key='MainFrame[1].ManagedForm[1]'
+    table_key=list_key+'.Table[1]'
+
+    def __init__(self,*,visible=True,duplicate=False,group=False,cell_changed=False):
+        self.visible,self.duplicate,self.group,self.cell_changed=visible,duplicate,group,cell_changed
+        self.calls=[]
+        self.opened=False
+        self.cell_reads=0
+
+    def call(self,action,**params):
+        name=action
+        self.calls.append(name)
+        reply=dict(ok=True,connection_id=self.connection_id)
+        if name=='connect':
+            if params['version']!='8.3.27.2074':
+                raise AssertionError('Requested build must follow the approved profile')
+        elif name=='get_active_window':
+            reply.update(key='MainFrame[1]',platform_version='8.3.27.2074',title='private display text')
+        elif name=='get_child_objects':
+            key=self.list_key if not self.opened else 'MainFrame[1].ManagedForm[2]'
+            form=ROW_NAVIGATION['ready_form'] if self.opened else ROW_NAVIGATION['current_row']['list_form']
+            reply['children']=[dict(key=key,form_name=form,title='private display text')]
+        elif name=='get_performance':
+            reply.update(cleared=False,indicators={'Вызовы':len(self.calls)})
+        elif name=='find_objects':
+            if params['root_key']!=self.list_key or params['name']!='Products':
+                raise AssertionError('Finder must be limited to the approved form and table')
+            table=dict(name='Products',key=self.table_key,handle='123abc',**{'class':'Table'})
+            reply.update(objects=[table,dict(table)] if self.duplicate else [table],has_more=False)
+        elif name=='is_visible':
+            reply.update(visible=self.visible)
+        elif name=='can_be_expanded':
+            reply.update(can_expand=self.group)
+        elif name=='get_cell_text':
+            if params['column']!='ProductName':
+                raise AssertionError('Worker must use only the selected column')
+            self.cell_reads+=1
+            reply['text']='different text' if self.cell_changed and self.cell_reads>1 else 'private display text'
+        elif name=='choose_row':
+            if params['key']!=self.table_key or params['handle']!='123abc':
+                raise AssertionError('Command must address the resolved form table')
+            self.opened=True
+        else:
+            raise AssertionError(f'Unexpected action {name}')
+        return reply
+
+
 class TestpilotCaptureTests(unittest.TestCase):
     def setUp(self):
         self.assertIsNotNone(importlib.util.find_spec('src.techexpert.testpilot_capture'),'Bounded Testpilot capture is missing')
@@ -171,6 +224,144 @@ class TestpilotCaptureTests(unittest.TestCase):
         self.assertEqual(verify.call_count,2)
         self.assertIsNone(trace['action'])
         self.assertIn('testclient_connection_owner_unverified',trace['issues'])
+
+    def test_open_form_inventory_reads_bounded_window_children_and_keeps_useful_partial_data(self):
+        from src.techexpert import testpilot_worker as worker
+
+        class Client:
+            connection_id='same-session'
+
+            def __init__(self,changed):
+                self.changed=changed
+                self.windows_read=0
+
+            def call(self,name,**params):
+                data=dict(ok=True,connection_id=self.connection_id)
+                if name=='get_active_window':
+                    data.update(title='active',form_name='Документ.Sales.Форма.Документ')
+                elif name=='get_performance':
+                    data.update(cleared=False,indicators={})
+                elif name=='get_child_objects':
+                    if params.get('scope')=='application':
+                        self.assert_no_key(params)
+                        self.windows_read+=1
+                        keys=['MainFrame[1]','MainFrame[2]']
+                        if self.changed and self.windows_read==2:
+                            keys.pop()
+                        data.update(parent=None,children=[dict(key=key) for key in keys])
+                    else:
+                        key=params['key']
+                        number=int(key[-2])
+                        data.update(parent=key,children=[
+                            dict(key=key+'.ManagedForm[1]',form_name=f'ОбщаяФорма.Форма{number}',
+                                 title='private title',**{'class':'ManagedForm'})])
+                elif name!='connect':
+                    raise AssertionError(f'Unexpected driver action {name}')
+                return data
+
+            def assert_no_key(self,params):
+                if 'key' in params:
+                    raise AssertionError('Application enumeration must be address-free.')
+
+        for changed in (False,True):
+            client=Client(changed)
+            trace=document()
+            trace.update(session=None,before=None,after=None,action=None)
+            settings={key:value for key,value in self.settings.items() if key!='navigation'}
+            with patch.object(worker,'verify_connection'),patch.object(worker,'stamp',return_value=trace['started_at']):
+                worker.attached(client,trace,dict(settings,form_inventory=True))
+            result=self.api.summarize(trace,basis='approved_live_capture')
+            baseline=result['form_observation']['baseline']
+            self.assertEqual(baseline['status'],'partial' if changed else 'observed')
+            self.assertEqual([item['form_name'] for item in baseline['items']],
+                             ['ОбщаяФорма.Форма1','ОбщаяФорма.Форма2'])
+            self.assertEqual(client.windows_read,2)
+            self.assertNotIn('private title',json.dumps(baseline))
+            self.assertNotIn('MainFrame',json.dumps(baseline))
+            self.assertIsNone(result['durations_seconds']['selected_forms_ready'])
+
+    def test_supported_builds_are_selected_passively_without_changing_legacy_endpoint_shape(self):
+        from src.techexpert import client_endpoint
+
+        endpoint=self.settings['endpoint']
+        with patch.object(client_endpoint,'listener',return_value=dict(pid=endpoint['pid'],address='127.0.0.1')), \
+             patch.object(client_endpoint,'process_identity',return_value=dict(state='running',lifetime=endpoint['lifetime'])), \
+             patch.object(client_endpoint,'process_image',return_value=Path('1cv8c.exe')), \
+             patch.object(client_endpoint,'file_version') as version:
+            for build in client_endpoint.SUPPORTED_BUILDS:
+                version.return_value=build
+                self.assertEqual(client_endpoint.describe_endpoint(endpoint['port']),
+                                 dict(endpoint=endpoint,platform_build=build))
+                self.assertEqual(client_endpoint.inspect_endpoint(endpoint['port'],platform_build=build),endpoint)
+            with self.assertRaisesRegex(InputError,'differs'):
+                client_endpoint.inspect_endpoint(endpoint['port'],platform_build=client_endpoint.BUILD)
+            version.return_value='8.3.27.9999'
+            with self.assertRaisesRegex(InputError,'build required'):
+                client_endpoint.describe_endpoint(endpoint['port'])
+
+    def test_navigation_selection_names_one_exact_action_and_ready_form(self):
+        full=dict(link='e1cib/list/Справочник.Products',ready_form='Справочник.Products.Форма.List')
+        self.assertEqual(self.api.normalize(dict(self.settings,navigation=full))['navigation'],full)
+        self.assertNotIn('platform_build',self.api.normalize(self.settings))
+        settings=dict(self.settings,platform_build='8.3.27.2074',navigation=ROW_NAVIGATION)
+        self.assertEqual(self.api.normalize(settings),settings)
+        invalid=[
+            dict(settings,platform_build='8.3.27.9999'),
+            dict(settings,navigation=dict(ROW_NAVIGATION,link=full['link'])),
+            dict(settings,navigation=dict(ROW_NAVIGATION,ready_form='Справочник.Other.Форма.Item')),
+            dict(settings,navigation=dict(ROW_NAVIGATION,ready_form='Справочник.Products.List')),
+            dict(settings,navigation=dict(ROW_NAVIGATION,current_row=dict(ROW_NAVIGATION['current_row'],table='*'))),
+        ]
+        for entry in invalid:
+            with self.subTest(entry=entry),self.assertRaises(InputError):
+                self.api.normalize(entry)
+
+    def test_current_row_capture_pins_the_prepared_form_and_approved_build(self):
+        from src.techexpert import testpilot_worker as worker
+
+        packet=document()
+        packet.update(started_at=worker.stamp(),session=None,before=None,after=None,action=None)
+        settings=dict(self.settings,platform_build='8.3.27.2074',navigation=ROW_NAVIGATION)
+        client=CatalogueClient()
+        frames=[]
+        with patch.object(worker,'verify_connection') as verify, \
+             patch.object(worker,'emit',side_effect=lambda stage,episode:frames.append(self.frame(stage,episode))):
+            worker.attached(client,packet,settings)
+        packet['finished_at']=worker.stamp()
+        frames.append(self.frame(trace=packet))
+        self.assertEqual(verify.call_count,2)
+        self.assertEqual(client.calls.count('choose_row'),1)
+        self.assertNotIn('execute_command',client.calls)
+        self.assertNotIn('private display text',str(packet))
+        self.assertEqual(packet['action']['status'],'returned_ok')
+        self.assertEqual(packet['action']['ready']['form_name'],ROW_NAVIGATION['ready_form'])
+        self.assertEqual(self.api._matched_frame(b''.join(frames),completed=True,settings=settings),packet)
+        with self.assertRaisesRegex(InputError,'session'):
+            self.api._matched_frame(b''.join(frames),completed=True,settings=self.settings)
+        changed=dict(ROW_NAVIGATION,current_row=dict(ROW_NAVIGATION['current_row'],list_form='Справочник.Products.Other'))
+        with self.assertRaisesRegex(InputError,'action'):
+            self.api._matched_frame(b''.join(frames),completed=True,settings=dict(settings,navigation=changed))
+
+    def test_current_row_capture_stops_on_ambiguous_hidden_or_changed_selection(self):
+        from src.techexpert import testpilot_worker as worker
+
+        cases=[
+            (dict(visible=False),'selected_list_table_hidden_or_unverified'),
+            (dict(duplicate=True),'selected_list_table_unavailable'),
+            (dict(group=True),'selected_list_row_unavailable'),
+            (dict(cell_changed=True),'selected_list_row_changed'),
+        ]
+        settings=dict(self.settings,platform_build='8.3.27.2074',navigation=ROW_NAVIGATION)
+        for kwargs,issue in cases:
+            client=CatalogueClient(**kwargs)
+            packet=document()
+            packet.update(session=None,before=None,after=None,action=None)
+            with self.subTest(kwargs=kwargs),patch.object(worker,'verify_connection'), \
+                 patch.object(worker,'emit',side_effect=AssertionError('No command may have been sent in preflight')):
+                worker.attached(client,packet,settings)
+                self.assertIn(issue,packet['issues'])
+                self.assertNotIn('choose_row',client.calls)
+                self.assertIsNone(packet['action'])
 
 
 if __name__=='__main__':unittest.main()

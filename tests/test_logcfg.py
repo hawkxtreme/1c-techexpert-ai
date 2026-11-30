@@ -61,6 +61,30 @@ class LogcfgTests(unittest.TestCase):
         self.assertFalse(result['collection_plan']['process_or_infobase_filter_generated'])
         self.assertTrue(self.read(proposal,'change.diff').startswith(b'--- supplied'))
 
+    def test_windows_server_dbmssql_proposal_filters_exact_base_and_restores_source(self):
+        from xml.etree import ElementTree as ET
+
+        scope = dict(mode='server', process='rphost', platform_version='8.3.27.2074', events=['DBMSSQL'])
+        with self.assertRaises(InputError):
+            self.prepare(**scope)
+        with self.assertRaises(InputError):
+            self.prepare(**dict(scope, mode='file', process='client', infobase='other'))
+        name = 'Учебная & копия'
+        proposal = self.prepare(**scope, infobase=name)
+        result = proposal['result']
+        self.assertEqual(result['profile'], logcfg.DBMSSQL_PROFILE)
+        self.assertEqual(result['collection_plan']['infobase'], name)
+        self.assertTrue(result['collection_plan']['process_or_infobase_filter_generated'])
+        proposed = self.read(proposal, 'logcfg.xml')
+        added = ET.fromstring(proposed)[-1]
+        self.assertEqual(added.attrib, {'location': settings()['log_location'], 'history': '1'})
+        self.assertEqual([child.attrib for child in added[0]],
+                         [{'property': 'Name', 'value': 'DBMSSQL'}, {'property': 'p:processName', 'value': name}])
+        self.assertEqual([child.get('name') for child in added[1:]], list(logcfg.DBMSSQL_PROPERTIES))
+        rollback = self.rollback(proposal, proposed)
+        self.assertEqual(rollback['result']['status'], 'ready')
+        self.assertEqual(self.read(rollback, 'logcfg.xml'), BASE)
+
     def test_new_config_requires_reported_absence_and_rolls_back_to_removal_plan(self):
         report=logcfg.prepare(self.state,**settings())
         raw=self.read(report,'logcfg.xml')

@@ -45,6 +45,33 @@ class KernelBoundaryTests(unittest.TestCase):
         query=self.api.invoke(self.state,'result',dict(run_id=value['run_id']))
         self.assertEqual(self.response(query)['data'],value['data'])
 
+    def test_retained_result_is_admitted_before_loading_operation_runtime(self):
+        request_path, _ = self.request()
+        first = self.api.invoke(self.state, 'run', dict(request=str(request_path)))
+        original = self.response(first)
+        self.assertEqual(original['status'], 'succeeded')
+        code = """
+import sys
+from pathlib import Path
+
+admitted = Path(sys.argv[1]) / 'admitted.json'
+
+class CheckAdmission:
+    def find_spec(self, module, path=None, target=None):
+        if module == 'src.techexpert.operations' and not admitted.is_file():
+            raise RuntimeError('operation runtime loaded before query admission')
+
+sys.meta_path.insert(0, CheckAdmission())
+from src.techexpert import kernel_controller
+raise SystemExit(kernel_controller.main(Path(sys.argv[1]), int(sys.argv[2])))
+"""
+        with patch('src.techexpert.kernel_process.controller_argv', side_effect=self.injected(code)):
+            call = self.api.invoke(self.state, 'result', dict(run_id=original['run_id']))
+        restored = self.response(call)
+        self.assertEqual(call['exit_code'], 0, restored)
+        self.assertEqual(restored['data'], original['data'])
+        self.assertTrue(restored['integrity_verified'])
+
     def test_unknown_controller_action_starts_no_source_or_state_work(self):
         with self.assertRaisesRegex(ValueError,'action|unsupported'):
             self.api.invoke(self.state,'shell',dict(code='whoami'))
@@ -84,9 +111,9 @@ class KernelBoundaryTests(unittest.TestCase):
 
     def test_finalization_is_bounded_and_sealed_work_can_be_resumed_without_reimport(self):
         path,request=self.request('case.analyze',manifest=str(ROOT/'examples/sc01/case.json'))
-        # Allow the fixture to seal on slower volumes before the injected 10-second promotion delay.
-        request['budget']=dict(timeout_seconds=5);path.write_text(json.dumps(request),encoding='utf-8')
-        code='import sys,time;from src.techexpert import kernel_controller,operations;operations._promote=lambda *a,**k:time.sleep(10);kernel_controller.main(sys.argv[1],int(sys.argv[2]))'
+        # The request budget includes ingestion. Hold promotion past that budget after the output is sealed.
+        request['budget']=dict(timeout_seconds=20);path.write_text(json.dumps(request),encoding='utf-8')
+        code='import sys,time;from src.techexpert import kernel_controller,operations;operations._promote=lambda *a,**k:time.sleep(35);kernel_controller.main(sys.argv[1],int(sys.argv[2]))'
         with patch('src.techexpert.kernel_process.controller_argv',side_effect=self.injected(code)):
             call=self.api.invoke(self.state,'run',dict(request=str(path)))
         failed=self.response(call);self.assertEqual(failed['stop_reason'],'kernel_timeout')
@@ -120,6 +147,28 @@ class KernelBoundaryTests(unittest.TestCase):
         receipt=self.api.inspect_call(self.state,value['kernel_call_id'])
         self.assertTrue(receipt['controller']['tree_finished'])
         self.assertNotIn(b'\r\n',result.stdout)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows process current-directory limit')
+    def test_managed_cli_uses_a_deep_state_directory(self):
+        path, _ = self.request()
+        base = self.folder.resolve()
+        # Both managed launch directories exceed the Win32 current-directory limit.
+        state = base / ('x' * max(1, 217 - len(str(base))))
+        result = subprocess.run(
+            [sys.executable, '-B', '-X', 'utf8', str(ROOT / 'techexpert.py'), '--state-dir', str(state),
+             'operation-run', str(path)],
+            cwd=ROOT, capture_output=True, timeout=25)
+        value = json.loads(result.stdout)
+        self.assertEqual((result.returncode, value['status']), (0, 'succeeded'), value)
+        receipt = self.api.inspect_call(state, value['kernel_call_id'])
+        controller = state / 'kernel-calls' / value['kernel_call_id']
+        worker = state / 'operations' / value['run_id']
+        self.assertGreater(len(str(controller)), 259)
+        self.assertGreater(len(str(worker)), 259)
+        self.assertTrue((controller / 'stdout.bin').is_file())
+        self.assertTrue((worker / 'stdout.bin').is_file())
+        self.assertTrue(receipt['controller']['tree_finished'])
+        self.assertTrue(value['stop_verified'])
 
     @unittest.skipUnless(os.name=='nt','Windows virtual-environment launcher')
     def test_windows_venv_preserves_exact_pids_for_managed_cli_and_direct_workers(self):

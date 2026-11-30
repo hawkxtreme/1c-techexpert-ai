@@ -1,4 +1,4 @@
-"""Local review of a bounded excerpt from pinned 1C source snapshots."""
+"""Local review of bounded excerpts from retained evidence and hypothesis sources."""
 from hashlib import sha256
 import re
 import unicodedata
@@ -11,6 +11,10 @@ from .inputs import InputError, read_snapshot
 KIND = 'context_excerpt'
 PROFILE = 'context-excerpt-v1'
 READER_CAPABILITY = 2
+CHAT_PROFILE = 'context-telegram-excerpt-v1'
+CHAT_READER_CAPABILITY = 13
+CHAT_ACCOUNT_READER_CAPABILITY = 14
+CHAT_HTML_READER_CAPABILITY = 15
 VIEW = 'reviewed-excerpt'
 CATEGORY = 'reviewed_excerpt'
 APPROVAL = 'review-approval.json'
@@ -110,7 +114,7 @@ def _metadata(report):
                 attachment=dict(id=label, kind='artifact', target_id=report['artifact_id']))
 
 
-def prepare(state, investigation_id, revision, *, attachment, member, start, lines):
+def _prepare(state, investigation_id, revision, profile, select):
     state = fs.safe(state)
     doc = policy.selected_investigation(state, investigation_id, revision)
     scope, _ = policy.scope(doc)
@@ -120,13 +124,14 @@ def prepare(state, investigation_id, revision, *, attachment, member, start, lin
         raise InputError('save the current environment policy before preparing a review')
     binding = dict(investigation_id=investigation_id, scope_sha256=scope, policy_sha256=fs.digest(saved))
     policy.verify_delivery(state, binding)
-    proof, text = _selection(state, doc, attachment, member, start, lines)
-    body, redactions = _clean(text, context_fields.Aliases(saved['alias_key'], investigation_id))
+    aliases = context_fields.Aliases(saved['alias_key'], investigation_id)
+    proof, text = select(state, doc, aliases)
+    body, redactions = _clean(text, aliases)
     with fs.writer(folder):
         policy.verify_delivery(state, binding)
         fs.safe(state/'artifacts')
         report = artifacts.save_artifact(state, KIND, dict(investigation_id=investigation_id, revision=revision),
-            [('review.txt', body)], dict(profile=PROFILE, binding=binding, investigation_revision=revision,
+            [('review.txt', body)], dict(profile=profile, binding=binding, investigation_revision=revision,
             investigation_sha256=investigations._digest(doc), source=proof, redactions=redactions),
             source_names=['review.txt'])
     path = artifacts.source_path(artifacts.artifact_folder(state, report['artifact_id']), report['sources'][0], kind=KIND)
@@ -134,12 +139,43 @@ def prepare(state, investigation_id, revision, *, attachment, member, start, lin
                 text_sha256=sha256(body).hexdigest(), text_bytes=len(body), redactions=redactions)
 
 
+def prepare(state, investigation_id, revision, *, attachment, member, start, lines):
+    def select(selected_state, doc, _):
+        return _selection(selected_state, doc, attachment, member, start, lines)
+
+    return _prepare(state, investigation_id, revision, PROFILE, select)
+
+
+def prepare_chat(state, investigation_id, revision, *, source_id, message_ids):
+    from .telegram_export import select_excerpt
+
+    def select(selected_state, _, aliases):
+        return select_excerpt(selected_state, investigation_id, revision, source_id, message_ids, aliases)
+
+    return _prepare(state, investigation_id, revision, CHAT_PROFILE, select)
+
+
+def reader_capability(report):
+    profile = report['result'].get('profile')
+    if profile == PROFILE:
+        return READER_CAPABILITY
+    if profile == CHAT_PROFILE:
+        source = report['result']['source']
+        if 'source_pages' in source:
+            return CHAT_HTML_READER_CAPABILITY
+        if 'source_export' in source:
+            return CHAT_ACCOUNT_READER_CAPABILITY
+        return CHAT_READER_CAPABILITY
+    raise InputError('select a supported reviewed excerpt profile')
+
+
 def _report(state, artifact_id):
     fs.safe(artifacts.artifact_folder(state, artifact_id))
     report, _ = artifacts.read_artifact_record(state, artifact_id)
-    if (report['kind'] != KIND or report['result'].get('profile') != PROFILE or len(report['sources']) != 1 or
+    if (report['kind'] != KIND or len(report['sources']) != 1 or
             artifacts.source_name(report['sources'][0], kind=KIND) != 'review.txt'):
         raise InputError('select a saved source excerpt review')
+    reader_capability(report)
     return report
 
 
@@ -153,12 +189,21 @@ def _body(state, report):
 
 
 def _verify_source_binding(doc, report):
-    binding = report['result']['binding']
-    source = report['result']['source']
+    details = report['result']
+    binding = details['binding']
+    source = details['source']
+    if doc['investigation_id'] != binding['investigation_id'] or policy.scope(doc)[0] != binding['scope_sha256']:
+        raise InputError('source excerpt belongs to a different investigation or environment')
+    if details['profile'] == CHAT_PROFILE:
+        from .telegram_export import SOURCE_KIND
+
+        if (source['kind'] != SOURCE_KIND or source['source_revision'] != details['investigation_revision']
+                or doc['revision'] < source['source_revision']):
+            raise InputError('Telegram excerpt belongs to a different snapshot or revision')
+        return
     item = _attachment(doc, source['attachment'])
-    if (doc['investigation_id'] != binding['investigation_id'] or policy.scope(doc)[0] != binding['scope_sha256'] or
-            (item['kind'], item['target_id'], item['report_sha256']) != (source['kind'], source['material_id'], source['report_sha256'])):
-        raise InputError('source excerpt belongs to a different investigation or source')
+    if (item['kind'], item['target_id'], item['report_sha256']) != (source['kind'], source['material_id'], source['report_sha256']):
+        raise InputError('source excerpt belongs to a different source')
 
 
 def _event(folder, name, artifact_id, digest, status):
@@ -208,10 +253,17 @@ def approve(state, artifact_id, expected_sha256):
             existing = require_approval(state, artifact_id, expected_sha256)
         except ApprovalRequired:
             source = details['source']
-            proof, text = _selection(state, preview, source['attachment'], source['member'], source['first_line'],
-                                     source['last_line'] - source['first_line'] + 1)
             saved = policy.stored_policy(policy_folder, binding['scope_sha256'])
-            checked, redactions = _clean(text, context_fields.Aliases(saved['alias_key'], iid))
+            aliases = context_fields.Aliases(saved['alias_key'], iid)
+            if details['profile'] == CHAT_PROFILE:
+                from .telegram_export import select_excerpt
+
+                messages = [row['message_id'] for row in source['messages']]
+                proof, text = select_excerpt(state, iid, source['source_revision'], source['source_id'], messages, aliases)
+            else:
+                proof, text = _selection(state, preview, source['attachment'], source['member'], source['first_line'],
+                                         source['last_line'] - source['first_line'] + 1)
+            checked, redactions = _clean(text, aliases)
             if proof != source or checked != body or redactions != details['redactions']:
                 raise InputError('reviewed excerpt differs from the retained selected source')
             policy.verify_delivery(state, binding)
@@ -251,6 +303,8 @@ def read_view(state, doc, attachment, saved):
     body = _body(state, report)
     if sha256(body).hexdigest() != reviewed['text_sha256']:
         raise InputError('approved excerpt text changed')
-    return dict(text=body.decode('utf-8'), text_sha256=reviewed['text_sha256'], source=details['source'],
-                redactions=details['redactions'], untrusted_source_content=True,
-                running_source_correspondence='not_established')
+    result = dict(text=body.decode('utf-8'), text_sha256=reviewed['text_sha256'], source=details['source'],
+                  redactions=details['redactions'], untrusted_source_content=True)
+    if details['profile'] == CHAT_PROFILE:
+        return dict(result, external_hypotheses_only=True)
+    return dict(result, running_source_correspondence='not_established')

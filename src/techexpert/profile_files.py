@@ -234,7 +234,7 @@ def _jr(path, directory, row, item):
     time_status = ('offset_unknown' if not offset else 'declared_offset'
                    if re.fullmatch(r'[+-](?:[01][0-9]|2[0-3]):[0-5][0-9]', offset) and offset != '-00:00' else 'invalid_offset')
     row.update(format='jr_sequential', sampling_limited=len(members) > HEADER_LIMIT,
-        version_status=('unknown' if not version else 'declared_supported' if version == native_jr.PLATFORM else 'declared_unsupported'),
+        version_status=('unknown' if not version else 'declared_supported' if version in native_jr.SEQUENTIAL_PROFILES else 'declared_unsupported'),
         time_status=time_status)
     if item['kind'] == 'file_jr':
         row['candidate_path'] = str(path)
