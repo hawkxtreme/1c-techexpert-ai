@@ -21,8 +21,50 @@ LIMITS = dict(max_files=1024, max_depth=12, max_file_bytes=12 * 1024**2, max_tot
 FRAME_POLICY = ("sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; "
                 "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
                 "img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
-FRAME_HEAD = b"""<style>body>header{display:none}</style>
+FRAME_HEAD = b"""<style>
+body>header{display:none}
+body.portal-reading .layout{display:grid;grid-template-columns:minmax(230px,1fr) minmax(0,2.1fr);align-items:start;gap:14px}
+body.portal-reading .layout>aside{display:none}
+body.portal-reading .layout>section{min-width:0;max-height:calc(100vh - 38px);overflow:auto;padding-right:4px}
+body.portal-reading .hero{display:none}
+body.portal-reading #reader{width:auto;min-width:0;padding:0;margin:0}
+body.portal-reading #sheet{padding:18px 22px}
+body.portal-reading #sheet h1{font-size:clamp(23px,3vw,34px)}
+body.portal-reading #results [aria-current=page]{box-shadow:inset 4px 0 #ffdd00;background:#f7f6ef}
+@media(max-width:750px){
+  body.portal-reading .layout{grid-template-columns:minmax(0,1fr)}
+  body.portal-reading .layout>section{display:none}
+}
+</style>
 <script>
+document.addEventListener('DOMContentLoaded', () => {
+  const reader = document.getElementById('reader');
+  const browse = document.getElementById('browse');
+  const list = document.getElementById('results');
+  const layout = browse?.querySelector('.layout');
+  if (!reader || !list || !layout) return;
+  const container = reader.parentElement;
+  const update = () => {
+    const split = !reader.hidden && list.childElementCount > 0;
+    document.body.classList.toggle('portal-reading', split);
+    if (split) {
+      browse.hidden = false;
+      if (reader.parentElement !== layout) layout.append(reader);
+      const selected = new URLSearchParams(location.hash.slice(1)).get('card');
+      for (const link of list.querySelectorAll('a[data-card]')) {
+        if (link.dataset.card === selected) link.setAttribute('aria-current', 'page');
+        else link.removeAttribute('aria-current');
+      }
+    } else if (reader.parentElement !== container) {
+      container.append(reader);
+    }
+  };
+  new MutationObserver(update).observe(reader, {attributes:true, attributeFilter:['hidden']});
+  new MutationObserver(update).observe(document.getElementById('sheet'), {childList:true});
+  window.addEventListener('hashchange', update);
+  update();
+});
+
 document.addEventListener('click', event => {
   const link = event.target.closest?.('a[href]');
   if (!link) return;

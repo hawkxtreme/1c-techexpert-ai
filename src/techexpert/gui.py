@@ -228,7 +228,7 @@ class InitHandler(BaseHTTPRequestHandler):
         raise ValueError('Выберите сохранённые подключения для текущего обращения.')
 
     def _inspect_catalogue_editor(self, data):
-        from . import profile_catalogue, profile_setup
+        from . import portal_source_status, profile_catalogue, profile_setup
         from .discovery import inspect_default_starter
 
         state = self.server.state_dir
@@ -243,6 +243,8 @@ class InitHandler(BaseHTTPRequestHandler):
                 or reference and (selection['profile_revision'], selection['profile_sha256']) !=
                     (reference['profile_revision'], reference['profile_sha256'])):
             raise profiles.ProfileRevisionConflict('connection catalogue changed')
+        if reference:
+            setup['source_checks'] = portal_source_status.read_for_hash(state, reference['profile_sha256'])
         if reference is None:
             found = inspect_default_starter()
             key = secrets.token_urlsafe(18)
@@ -308,7 +310,11 @@ class InitHandler(BaseHTTPRequestHandler):
             selection = data['selection']
             check = data['check']
             if type(selection) is dict and 'catalogue' in selection and type(check) is dict:
-                return self._source_check(check, lambda: profile_setup.require_current_selection(state, selection))
+                def checked_profile():
+                    profile_setup.require_current_selection(state, selection)
+                    return profiles.load_profile(state, revision=selection['profile_revision']) if selection['profile_revision'] else None
+
+                return self._source_check(check, checked_profile)
         raise ValueError('Выберите подключение и действие из каталога.')
 
     def _profile_draft(self, data, expected):
@@ -346,10 +352,18 @@ class InitHandler(BaseHTTPRequestHandler):
             with self.server.profile_lock:
                 if not self._guard(write=True, api=True):
                     return None
-                verify_scope()
-            return check_source(self.server.state_dir, view, identifier, base_id=base_id,
-                                query=data.get('query'), window=data.get('window'), executor_id='gui-setup',
-                                previous=data.get('previous_check'))
+                profile = verify_scope()
+            state = self.server.state_dir
+            result = check_source(state, view, identifier, base_id=base_id,
+                                  query=data.get('query'), window=data.get('window'), executor_id='gui-setup',
+                                  previous=data.get('previous_check'))
+            from . import portal_source_status
+
+            try:
+                result['status_saved'] = portal_source_status.record(state, profile, view, identifier, base_id, result)
+            except (OSError, ValueError):
+                result['status_saved'] = False
+            return result
         finally:
             self.server.file_check_lock.release()
 
@@ -499,8 +513,16 @@ class InitHandler(BaseHTTPRequestHandler):
                 self._json(200, dict(catalogue(), file_tj_lookup=os.name == 'nt', windows_properties=os.name == 'nt', unknown_infobase=UNKNOWN_INFOBASE,
                                      client_builds=SUPPORTED_BUILDS))
             elif self.path == '/api/profile-catalogue':
-                from . import profile_catalogue
-                self._json(200, profile_catalogue.listing(self.server.state_dir))
+                from . import portal_source_status, profile_catalogue
+
+                state = self.server.state_dir
+                listing = profile_catalogue.listing(state)
+                for entry in listing['connections']:
+                    entry['source_checks'] = portal_source_status.read_for_hash(state, entry['reference']['profile_sha256'])
+                if listing['active_profile']:
+                    active = listing['active_profile']
+                    active['source_checks'] = portal_source_status.read_for_hash(state, active['profile_sha256'])
+                self._json(200, listing)
             elif self.path == '/api/first-starter' and self.server.starter_snapshot is not None:
                 snapshot = self.server.starter_snapshot
                 self._json(200, {key: snapshot[key] for key in ('status', 'message', 'bases')})
@@ -667,7 +689,7 @@ class InitHandler(BaseHTTPRequestHandler):
                 expected = self._expected_profile_revision()
                 if expected is None:
                     return
-                result = self._source_check(data, lambda: self._checked_setup(expected, data['expected_investigation_revision']))
+                result = self._source_check(data, lambda: self._checked_setup(expected, data['expected_investigation_revision']).saved)
                 if result is None:
                     return
             elif self.path=='/api/check':

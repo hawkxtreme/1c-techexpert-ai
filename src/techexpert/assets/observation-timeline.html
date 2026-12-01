@@ -6,41 +6,85 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-__NONCE__'; script-src 'nonce-__NONCE__'; base-uri 'none'; form-action 'none'">
 <title>Хронология наблюдения</title>
 <style nonce="__NONCE__">
-:root{color-scheme:light;background:#f6f5f1;color:#1f2622;font:15px/1.5 "Segoe UI",sans-serif}
+:root{color-scheme:light;background:#f5f5f5;color:#242424;font:15px/1.45 "Segoe UI",sans-serif;--line:#dededb;--muted:#595956;--yellow:#ffdd00}
 body{margin:0}
-main{max-width:1180px;margin:auto;padding:32px 42px 64px}
-h1,h2,p{margin:0 0 10px}
-h1{font-size:30px}
-h2{font-size:18px}
-section,article{border:1px solid #d5d9d3;border-radius:10px;background:#fff;padding:16px}
-.ruler{margin:16px 0}
-.ruler input{width:100%;margin:12px 0;accent-color:#185746}
-#moment-text{font-variant-numeric:tabular-nums}
-#limits{display:flex;justify-content:space-between;gap:12px;color:#4d5953;font-size:13px}
-#jump{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
-#series{display:grid;grid-template-columns:repeat(auto-fit,minmax(285px,1fr));gap:14px}
-#series article{min-width:0;overflow-wrap:anywhere}
-button{padding:6px 12px;border:1px solid #a7b4ac;border-radius:6px;color:#1b3227;background:#f8faf8;cursor:pointer;font:inherit}
-button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #1a7054;outline-offset:2px}
-table{border-collapse:collapse;width:100%;font-size:13px}
-th,td{border-bottom:1px solid #e4e8e3;padding:5px 7px;text-align:left}
-small,.note{color:#46574e}
-details{margin-top:16px}
+main{max-width:1280px;margin:auto;padding:21px 24px 24px}
+h1,h2,p{margin:0 0 8px}
+h1{font-size:clamp(25px,3vw,36px);letter-spacing:-.025em;line-height:1.16}
+h2{font-size:19px}
+#window-caption{color:var(--muted);margin:7px 0 17px}
+.chart-layout{display:grid;grid-template-columns:minmax(0,2.4fr) minmax(265px,1fr);gap:16px;align-items:start}
+.panel{border:1px solid #d5d5d2;border-radius:12px;background:#fff;min-width:0}
+.chart-panel{padding:18px 20px}
+.chart-heading{display:flex;justify-content:space-between;align-items:start;gap:12px}
+#event-label{background:#fff9ce;padding:4px 9px;border-radius:5px;font-size:13px;font-weight:600;white-space:nowrap}
+#legend{display:flex;gap:12px;flex-wrap:wrap;color:var(--muted);font-size:12px;margin:6px 0 15px}
+.key{display:inline-flex;align-items:center;gap:5px}
+.key i{display:inline-block;width:10px;height:10px}
+.key .event{background:var(--yellow);border:1px solid #333;transform:rotate(45deg);width:7px;height:7px;margin:0 2px}
+.key .snapshot{border-radius:50%;background:#242424;width:7px;height:7px}
+.key .interval{height:2px;background:#242424}
+.key .gap{border:1px solid #aaa;background:repeating-linear-gradient(135deg,#eee 0 2px,#bbb 2px 3px,#eee 3px 6px)}
+.plot-row,.axis-row{display:grid;grid-template-columns:minmax(138px,.32fr) minmax(0,1fr);align-items:center;gap:12px}
+.plot-row{border-top:1px solid var(--line);min-height:59px}
+.plot-row strong,.plot-row small{display:block;overflow-wrap:anywhere}
+.plot-row small,.axis-row,.note{font-size:12px;color:var(--muted)}
+.plot-row canvas{display:block;box-sizing:border-box;width:100%;height:58px;cursor:crosshair}
+.plot-label{display:grid;gap:2px;padding:4px 0}
+#ticks{display:flex;justify-content:space-between;gap:2px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ruler{border-top:1px solid var(--line);padding-top:12px}
+.ruler input{width:100%;margin:0;accent-color:var(--yellow)}
+#clock{margin:12px 0 0}
+.slice-header{background:#262626;color:#fff;padding:14px 16px;border-radius:11px 11px 0 0}
+.slice-header h2{font-size:16px}
+#moment-text{display:block;font-size:29px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.08}
+#moment-day{color:#e6e6e6}
+#slice-nav{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;padding:10px 16px;border-bottom:1px solid var(--line)}
+#jump{display:flex;gap:6px;flex-wrap:wrap}
+#series article{padding:10px 16px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+#series h3{margin:0 0 4px;color:var(--muted);font-size:12px;font-weight:600}
+#series p{margin:0}
+#series details{margin-top:5px;font-size:12px}
+#series details > div{margin-top:5px}
+.slice-actions{padding:13px 16px}
+.slice-actions button{width:100%;font-weight:650;background:var(--yellow);border-color:#bca200}
+#copy-status{font-size:12px;margin:5px 0 0}
+#slice-copy{width:100%;box-sizing:border-box;min-height:110px;margin-top:8px;font:inherit}
+button{padding:5px 10px;border:1px solid #bbb;border-radius:6px;color:inherit;background:#fff;cursor:pointer;font:inherit}
+:focus-visible{outline:2px solid #b69a00;outline-offset:3px}
+summary{cursor:pointer}
+table{border-collapse:collapse;width:100%;font-size:12px}
+th,td{border-bottom:1px solid var(--line);padding:4px;text-align:left}
+small{color:var(--muted)}
+details#coverage-panel{margin-top:16px}
 code{overflow-wrap:anywhere}
+@media(max-width:820px){.chart-layout{grid-template-columns:minmax(0,1fr)}main{padding-inline:14px}}
+@media(max-width:520px){.plot-row,.axis-row{grid-template-columns:minmax(95px,.55fr) minmax(0,1fr)}.chart-panel{padding-inline:10px}#ticks span:nth-child(even){display:none}}
 </style>
 </head>
 <body><main>
-<header><h1 id="title">Хронология наблюдения</h1><p id="case"></p></header>
-<section class="ruler" aria-label="Общая шкала UTC">
-<label for="moment">Момент на шкале UTC</label>
-<output id="moment-text" for="moment"></output>
-<input id="moment" type="range" min="0" value="0" step="1">
-<div id="limits"><span id="low"></span><span id="high"></span></div>
-<div id="jump"></div>
-<p class="note" id="clock"></p>
-</section>
-<div id="series"></div>
-<details id="coverage-panel"><summary>Источники и ограничения</summary><ul id="coverage"></ul><p id="gap-note"></p><code id="result-key"></code></details>
+<header><h1 id="case"></h1><p id="window-caption"></p></header>
+<div class="chart-layout">
+  <section class="panel chart-panel" aria-labelledby="title">
+    <div class="chart-heading"><h2 id="title">Хронология эпизода</h2><span id="event-label" hidden></span></div>
+    <div id="legend"><span class="key"><i class="event" aria-hidden="true"></i>Событие 1С</span><span class="key"><i class="snapshot" aria-hidden="true"></i>Снимок SQL</span><span class="key"><i class="interval" aria-hidden="true"></i>Интервал измерения</span><span class="key"><i class="gap" aria-hidden="true"></i>Нет данных</span></div>
+    <div class="axis-row"><span>Время, UTC</span><div id="ticks" aria-hidden="true"></div></div>
+    <div id="plot"></div>
+    <div class="axis-row ruler"><label for="moment">Выбрать момент</label><input id="moment" type="range" min="0" value="0" step="1"></div>
+    <p class="note" id="clock"></p>
+  </section>
+  <section class="panel" aria-labelledby="slice-heading">
+    <header class="slice-header"><h2 id="slice-heading">Срез источников</h2><output id="moment-text" for="moment"></output><small id="moment-day"></small></header>
+    <div id="slice-nav"><div id="jump"></div></div>
+    <div id="series"></div>
+    <div class="slice-actions">
+      <button type="button" id="copy-slice">Скопировать срез для чата</button>
+      <p id="copy-status" role="status" hidden></p>
+      <textarea id="slice-copy" aria-label="Срез для чата" readonly hidden></textarea>
+    </div>
+  </section>
+</div>
+<details id="coverage-panel"><summary>Источники и границы измерений</summary><ul id="coverage"></ul><p id="gap-note"></p><code id="result-key"></code></details>
 </main>
 <script id="observations" type="application/json">__DATA__</script>
 <script nonce="__NONCE__">
@@ -76,7 +120,7 @@ function table(columns, rows) {
   target.append(body); return target;
 }
 function choose(points, at, interval) {
-  if (interval) return points.filter(row => Date.parse(row.interval.start) <= at && at <= Date.parse(row.interval.end));
+  if (interval) return points.filter(row => Date.parse(row.interval.start) < at && at <= Date.parse(row.interval.end));
   const nearest = new Map();
   for (const row of points) {
     const source = row.evidence.profile_source_id || 'journal';
@@ -133,38 +177,256 @@ function renderPoint(point, measure) {
     box.append(el('small','Разница со шкалой '+rounded(Math.abs(Date.parse(point.at)-measure)/1000)+' с'));
   return box;
 }
-function render() {
-  const selected=lower+Number(axis.value);
-  q('#moment-text').value=dateLabel(selected);
-  const root=q('#series'); root.replaceChildren();
-  for(const lane of documentData.series){
-    const card=el('article'); card.append(el('h2',captions[lane.kind]||lane.title));
-    const interval=lane.kind==='process_cpu'||lane.kind==='disk';
-    const points=choose(lane.points,selected,interval);
-    if(!points.length) card.append(el('p',interval?'Нет измерения на выбранном интервале':'Снимок отсутствует'));
-    for(const row of points.slice(0,8)) card.append(renderPoint(row,selected));
-    if(points.length>8) card.append(el('small','Ещё совпадающих измерений '+(points.length-8)));
-    root.append(card);
+const trigger=Date.parse(documentData.trigger_at);
+const span=Math.max(1,upper-lower);
+const clockTime=(value, milliseconds=false)=>new Intl.DateTimeFormat('ru-RU',{
+  timeZone:'UTC',hour:'2-digit',minute:'2-digit',second:'2-digit',
+  ...(milliseconds ? {fractionalSecondDigits:3} : {})
+}).format(value);
+const diskQueue=metric=>metric.metric==='disk.queue' && metric.unit==='requests';
+const eventName=event=>({EXCP:'Исключение 1С',TTIMEOUT:'Тайм-аут ожидания',TDEADLOCK:'Взаимная блокировка'})[event]||event;
+const sessionCount=sample=>['observed','visible_empty'].includes(sample.status)
+  ? new Set(sample.rows.map(row=>row.session_id).filter(Number.isInteger)).size : null;
+const seriesKey=(point,detail='')=>JSON.stringify([point.evidence?.profile_source_id,
+  point.evidence?.base_id,point.node,point.pid,point.process_started_at,detail]);
+
+function geometry(lane) {
+  const shape=lane.kind==='journal' ? 'journal'
+    : lane.kind==='process_cpu'||lane.kind==='disk' ? 'interval' : 'snapshot';
+  const values=[];
+  for(const point of lane.points) {
+    const instant=Date.parse(point.at);
+    const interval=shape==='interval' ? point.interval : null;
+    const start=interval ? Date.parse(interval.start) : instant;
+    const end=interval ? Date.parse(interval.end) : instant;
+    if(!(Number.isFinite(start)&&Number.isFinite(end)&&start<=upper&&end>=lower)) continue;
+    const place={start:Math.max(lower,start),end:Math.min(upper,end),point};
+    if(lane.kind==='disk') {
+      const queues=point.metrics.filter(diskQueue);
+      if(!queues.length) values.push({...place,value:null,key:seriesKey(point)});
+      for(const metric of queues) values.push({...place,value:metric.value,key:seriesKey(point,metric.device)});
+    } else {
+      const value=shape==='journal' ? 1 : lane.kind.startsWith('sql_') ? sessionCount(point) : point.value;
+      values.push({...place,value,key:seriesKey(point,point.database)});
+    }
+  }
+  return {shape,values,maximum:values.reduce((max,item)=>Number.isFinite(item.value)?Math.max(max,item.value):max,0)};
+}
+const palette=['#272727','#79691c','#606060','#876c00'];
+const charts=documentData.series.map(lane=>{
+  const graph=geometry(lane);
+  const label=el('div'); label.className='plot-label';
+  const name=lane.kind==='disk'?'Очередь диска':captions[lane.kind]||lane.title;
+  const unit=({process_cpu:'с CPU за интервал',disk:'запросов',sql_wait:'сеансов',sql_block:'сеансов'})[lane.kind];
+  const hasValues=graph.values.some(row=>Number.isFinite(row.value));
+  label.append(el('strong',name));
+  const scope=Array.from(new Set(lane.points.flatMap(point=>[point.database || point.node || point.base_name].filter(Boolean))));
+  if(scope.length) label.append(el('small',scope.length===1 ? scope[0] : 'Источников: '+scope.length));
+  label.append(el('small',hasValues ? (unit ? '0–'+rounded(graph.maximum)+' '+unit : 'Отметки источника') :'Нет данных'));
+  const canvas=el('canvas');
+  canvas.setAttribute('aria-hidden','true');
+  const row=el('div'); row.className='plot-row'; row.dataset.lane=lane.kind;
+  row.append(label,canvas); q('#plot').append(row);
+  canvas.addEventListener('pointerdown',event=>{
+    const rect=canvas.getBoundingClientRect();
+    const relative=Math.max(0,Math.min(1,(event.clientX-rect.left-1)/Math.max(1,rect.width-2)));
+    select(lower+Math.round(relative*span));
+    axis.focus({preventScroll:true});
+  });
+  return {lane,canvas,...graph};
+});
+for(let i=0;i<5;i++) q('#ticks').append(el('span',clockTime(lower+span*i/4,true)));
+
+function hatch(ctx,left,right,top,bottom) {
+  ctx.save();
+  ctx.beginPath(); ctx.rect(left,top,Math.max(2,right-left),bottom-top); ctx.clip();
+  ctx.fillStyle='#eee'; ctx.fillRect(left,top,right-left+2,bottom-top);
+  ctx.strokeStyle='#c2c2bd'; ctx.lineWidth=1; ctx.beginPath();
+  for(let px=left-(bottom-top);px<right+2;px+=5) {ctx.moveTo(px,bottom);ctx.lineTo(px+bottom-top,top);}
+  ctx.stroke(); ctx.restore();
+}
+function drawPlot(selected) {
+  for(const {lane,canvas,shape,values,maximum} of charts) {
+    const width=canvas.clientWidth,height=canvas.clientHeight,ratio=devicePixelRatio||1;
+    if(!width||!height) continue;
+    if(canvas.width!==Math.round(width*ratio)||canvas.height!==Math.round(height*ratio)) {
+      canvas.width=Math.round(width*ratio); canvas.height=Math.round(height*ratio);
+    }
+    const ctx=canvas.getContext('2d');
+    ctx.setTransform(ratio,0,0,ratio,0,0);
+    ctx.clearRect(0,0,width,height);
+    const x=at=>1+(width-2)*(at-lower)/span;
+    const top=7,bottom=height-8;
+    const y=value=>bottom-(bottom-top-3)*(value/Math.max(maximum,0.001));
+    ctx.strokeStyle='#e3e3df'; ctx.beginPath();
+    for(let i=0;i<=4;i++) {let at=x(lower+span*i/4);ctx.moveTo(at,0);ctx.lineTo(at,height);}
+    ctx.moveTo(0,bottom);ctx.lineTo(width,bottom);ctx.stroke();
+    if(shape==='journal') {
+      for(const gap of documentData.gaps||[]) {
+        const at=Date.parse(gap.at);
+        if(at>=lower&&at<=upper) hatch(ctx,x(at)-2,x(at)+2,top,bottom);
+      }
+    }
+    const groups=new Map();
+    for(const entry of values) {
+      if(!groups.has(entry.key)) groups.set(entry.key,[]);
+      groups.get(entry.key).push(entry);
+    }
+    let style=0;
+    for(const group of groups.values()) {
+      const color=palette[style++%palette.length];
+      let previous=null;
+      for(const item of group.sort((a,b)=>a.start-b.start||a.end-b.end)) {
+        const left=x(item.start),right=x(item.end);
+        if(!Number.isFinite(item.value)) {
+          hatch(ctx,left-(shape==='snapshot'?2:0),right+(shape==='snapshot'?2:0),top,bottom);
+          previous=null; continue;
+        }
+        ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=1.5;
+        if(shape==='interval') {
+          ctx.beginPath();ctx.moveTo(left,y(item.value));ctx.lineTo(right,y(item.value));
+          if(previous?.end===item.start) {ctx.moveTo(left,y(previous.value));ctx.lineTo(left,y(item.value));}
+          ctx.stroke(); previous=item; continue;
+        }
+        if(shape==='snapshot') {
+          ctx.beginPath();ctx.moveTo(left,bottom);ctx.lineTo(left,y(item.value));ctx.stroke();
+          ctx.beginPath();ctx.arc(left,y(item.value),2.6,0,Math.PI*2);ctx.fill(); continue;
+        }
+        const middle=height/2,focused=item.point.role==='event',size=focused?5:3;
+        ctx.fillStyle=focused?'#ffdd00':color;ctx.beginPath();
+        ctx.moveTo(left,middle-size);ctx.lineTo(left+size,middle);ctx.lineTo(left,middle+size);ctx.lineTo(left-size,middle);
+        ctx.closePath();ctx.fill();if(focused)ctx.stroke();
+      }
+    }
+    if(Number.isFinite(trigger)&&trigger>=lower&&trigger<=upper) {
+      ctx.strokeStyle='#d3b400';ctx.setLineDash([3,3]);ctx.lineWidth=1;
+      ctx.beginPath();ctx.moveTo(x(trigger),0);ctx.lineTo(x(trigger),height);ctx.stroke();ctx.setLineDash([]);
+    }
+    ctx.strokeStyle='#aa8e00';ctx.lineWidth=1.5;
+    ctx.beginPath();ctx.moveTo(x(selected),0);ctx.lineTo(x(selected),height);ctx.stroke();
+    const journalTrigger=lane.kind==='journal' && values.some(item=>item.point.role==='event' && item.start===trigger);
+    if(journalTrigger&&selected===trigger) {
+      const at=x(trigger),middle=height/2;
+      ctx.fillStyle='#ffdd00';ctx.strokeStyle='#695b04';ctx.lineWidth=1;
+      ctx.beginPath();ctx.moveTo(at,middle-5);ctx.lineTo(at+5,middle);ctx.lineTo(at,middle+5);ctx.lineTo(at-5,middle);
+      ctx.closePath();ctx.fill();ctx.stroke();
+    }
   }
 }
-q('#case').textContent=documentData.case_title || documentData.investigation_id;
-q('#low').textContent=dateLabel(lower); q('#high').textContent=dateLabel(upper);
-q('#clock').textContent='Шкала использует сохранённые отметки источников. Согласование часов ожидает проверки.';
-axis.max=Math.max(0,upper-lower);
-const anchors=[['Начало',lower],['К событию',Date.parse(documentData.trigger_at)],['Конец',upper]];
-for(const [label,at] of anchors){
-  if(!Number.isFinite(at))continue;
-  const button=el('button',label); button.type='button'; button.addEventListener('click',()=>{axis.value=at-lower;render();});
-  q('#jump').append(button);
+
+function describe(lane,point) {
+  if(lane.kind==='process_cpu' && Number.isFinite(point.value)) {
+    return rounded(point.value)+' с CPU за '+rounded(point.interval_seconds)+' с';
+  }
+  if(lane.kind==='disk') {
+    const measured=point.metrics.filter(metric=>diskQueue(metric)&&Number.isFinite(metric.value));
+    if(measured.length) return measured.map(metric=>[metric.device,rounded(metric.value)+' запр.'].filter(Boolean).join(' · ')).join(' / ');
+    const queue=point.metrics.find(diskQueue);
+    return queue ? 'Очередь диска · '+stateName(queue.status) : 'Очередь диска не измерялась';
+  }
+  if(lane.kind.startsWith('sql_')) {
+    const count=sessionCount(point);
+    return count===null ? stateName(point.status) : 'Сеансов в снимке: '+count+(point.truncated?' · выборка усечена':'');
+  }
+  if(lane.kind==='journal') return eventName(point.event) || 'Запись журнала';
+  return stateName(point.status);
 }
-for(const row of documentData.source_coverage){
+let currentSlice='';
+function render() {
+  const selected=lower+Number(axis.value);
+  const timestamp=clockTime(selected,true);
+  q('#moment-text').value=timestamp;
+  axis.setAttribute('aria-valuetext',timestamp+' UTC');
+  q('#moment-day').textContent=dateLabel(selected).slice(0,10)+' · UTC';
+  q('#copy-status').hidden=true;
+  q('#slice-copy').hidden=true;
+  const root=q('#series'); root.replaceChildren();
+  const summary=[documentData.case_title || 'Сохранённый замер',dateLabel(selected),
+    'Часы источников: '+(documentData.clock_alignment==='not_verified'?'согласование не проверено.':'см. границы измерений.'),''];
+  for(const lane of documentData.series) {
+    const name=captions[lane.kind]||lane.title;
+    const card=el('article'); card.append(el('h3',name));
+    const interval=lane.kind==='process_cpu'||lane.kind==='disk';
+    const points=choose(lane.points,selected,interval);
+    if(!points.length) {
+      const message=interval?'Нет измерения на выбранном интервале':'Снимок отсутствует';
+      card.append(el('p',message));summary.push(name+' — '+message);
+    }
+    if(points.length) {
+      const detail=el('details');detail.append(el('summary','Время и данные источника'));
+      for(const row of points.slice(0,8)) {
+        const line=describe(lane,row), part=el('p');part.append(el('strong',line));
+        const source=row.database || row.node || row.base_name;
+        const offset=!interval ? Math.abs(Date.parse(row.at)-selected) : 0;
+        const context=[source,offset ? (Date.parse(row.at)>selected?'после':'до')+' выбранного момента на '+rounded(offset/1000)+' с':''].filter(Boolean).join(' · ');
+        card.append(part);
+        if(context) card.append(el('small',context));
+        const details=renderPoint(row,selected);detail.append(details);
+        summary.push(name+' — '+line+(source?' · '+source:'')+'\n'+Array.from(details.querySelectorAll('p,small,tr'),node=>node.matches('tr') ? Array.from(node.cells,cell=>cell.textContent).join(' / ') : node.textContent).join(' · '));
+      }
+      if(points.length>8) {
+        const more='Ещё значений: '+(points.length-8);
+        detail.append(el('small',more));summary.push(more);
+      }
+      card.append(detail);
+    }
+    root.append(card);
+  }
+  summary.push('','Замер '+documentData.run_id);
+  currentSlice=summary.join('\n');
+  q('#slice-copy').value=currentSlice;
+  drawPlot(selected);
+}
+function select(at) {
+  axis.value=at-lower;
+  render();
+}
+q('#case').textContent=documentData.case_title || 'Сохранённый замер';
+const boundary=seconds=>Number.isFinite(seconds) ? new Intl.NumberFormat('ru',{maximumFractionDigits:2}).format(seconds)+' с' : '';
+q('#window-caption').textContent=Number.isFinite(trigger)
+  ? boundary((trigger-lower)/1000)+' до события · '+boundary((upper-trigger)/1000)+' после события'
+  : clockTime(lower)+' — '+clockTime(upper)+' UTC';
+if(Number.isFinite(trigger)) {
+  const hint=documentData.series.find(lane=>lane.kind==='journal')?.points.find(point=>point.role==='event')?.event
+    || documentData.trigger_condition?.event || 'Событие';
+  const badge=q('#event-label');badge.hidden=false;badge.textContent=eventName(hint)+' · '+clockTime(trigger);
+}
+q('#clock').textContent='Время показано по отметкам источников. '+(documentData.clock_alignment==='not_verified'
+  ?'Согласование часов ещё не проверено.':'Подробности в границах измерений.');
+axis.max=Math.max(0,upper-lower);
+axis.step=Math.max(1,Math.round((upper-lower)/500));
+const anchors=[['Начало',lower],['К событию',trigger],['Конец',upper]];
+// Keep the event accessible at its exact recorded timestamp after keyboard movement.
+if(Number.isFinite(trigger)&&Number(axis.step)>1&&(trigger-lower)%Number(axis.step)!==0) axis.step=1;
+for(const [label,at] of anchors) {
+  if(!Number.isFinite(at))continue;
+  const button=el('button',label);button.type='button';button.addEventListener('click',()=>select(at));q('#jump').append(button);
+}
+q('#copy-slice').addEventListener('click',()=>{
+  const text=q('#slice-copy'),status=q('#copy-status');
+  text.hidden=false;text.select();
+  let success=false;
+  try {success=document.execCommand('copy');} catch (_) {}
+  text.hidden=success;
+  if(success) q('#copy-slice').focus();
+  status.textContent=success?'Срез скопирован.':'Нажмите Ctrl+C, чтобы скопировать выделенный срез.';
+  status.hidden=false;
+});
+for(const row of documentData.source_coverage) {
   const label=row.attachment_id || row.profile_source_id;
   q('#coverage').append(el('li',label+' · '+row.kind+' · '+stateName(row.status)));
 }
-q('#gap-note').textContent='Отметки о пробелах '+documentData.gap_count+(documentData.omitted_points?' · точек сверх лимита '+documentData.omitted_points:'');
+q('#gap-note').textContent='Отметки о пропусках: '+documentData.gap_count+(documentData.omitted_points?' · точек сверх лимита: '+documentData.omitted_points:'');
 q('#result-key').textContent=documentData.run_id;
-axis.value=Number.isFinite(Date.parse(documentData.trigger_at)) ? Date.parse(documentData.trigger_at)-lower : 0;
 axis.addEventListener('input',render);
-render();
+axis.addEventListener('keydown',event=>{
+  const directions={ArrowLeft:-1,ArrowDown:-1,ArrowRight:1,ArrowUp:1};
+  if(!directions[event.key]) return;
+  event.preventDefault();
+  const step=Math.max(1,Math.round(span/100));
+  select(Math.max(lower,Math.min(upper,lower+Number(axis.value)+step*directions[event.key])));
+});
+new ResizeObserver(()=>drawPlot(lower+Number(axis.value))).observe(q('#plot'));
+select(Number.isFinite(trigger)?trigger:lower);
 </script>
 </body></html>

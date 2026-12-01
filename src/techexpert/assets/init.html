@@ -185,6 +185,49 @@
       .observation-actions > button { width:auto; }
       .observation-actions > button.primary { width:100%; }
     }
+
+    .discovery-details > .note { padding-block-start:9px; }
+    .discovery-details .inline { margin-top:10px; }
+    .discovery-panel > .inline > .link { font-weight:650; }
+    .candidate-base { display:grid; grid-template-columns:20px minmax(0,1fr); align-items:center; gap:0 10px; }
+    .candidate-base .connection-address { grid-column:2; }
+    .candidate-icon { grid-row:1 / 3; color:var(--muted); font-weight:600; }
+    .saved-banner { position:relative; border-inline-start:4px solid var(--yellow); padding-inline-start:56px; gap:4px; }
+    .saved-tick { position:absolute; inset-inline-start:17px; inset-block-start:19px; background:var(--yellow); color:#242424; display:grid; place-items:center; width:24px; height:24px; border-radius:50%; font-weight:700; }
+    #first-source-summary[open] > summary { margin-bottom:10px; }
+    #catalogue-list .candidate { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) auto; align-items:center; min-width:0; }
+    #catalogue-list .candidate:not(:has(input)) { grid-template-columns:repeat(3,minmax(0,1fr)) 146px; }
+    #catalogue-list .candidate .connection-address { display:block; font-family:ui-monospace,monospace; }
+    #catalogue-head { grid-template-columns:repeat(3,minmax(0,1fr)) 146px; padding:9px 20px; border:1px solid var(--border); border-radius:7px 7px 0 0; color:var(--muted); font-size:13px; font-weight:600; }
+    #catalogue-head:not([hidden]) + #catalogue-list { margin-top:-17px; border-radius:0 0 7px 7px; }
+    #catalogue-head span:last-child { min-inline-size:8.8rem; }
+    .card-editor .source-card-layout { gap:0; border:1px solid var(--border); border-radius:10px; background:var(--surface); grid-template-columns:minmax(210px,.85fr) minmax(0,2.2fr); }
+    .card-editor .source-work { padding:16px; }
+    .card-editor #source-status-nav { align-self:stretch; align-content:start; gap:3px; padding:13px; border-inline-end:1px solid var(--border); }
+    .card-editor #source-status-nav button { background:transparent; border-color:transparent; grid-template-columns:minmax(0,1fr) auto; align-items:center; }
+    .card-editor #source-status-nav button .note { grid-column:1/-1; }
+    .card-editor #source-status-nav button:hover { background:var(--soft); }
+    .card-editor #source-status-nav button[aria-current="true"] { border-color:var(--border); box-shadow:inset 3px 0 var(--yellow); background:var(--soft); }
+    .card-editor #source-status-nav .source-badge .badge-text { position:absolute; inline-size:1px; block-size:1px; overflow:hidden; clip-path:inset(50%); }
+    .source-group { display:block; margin:9px 7px 4px; font-size:13px; color:var(--muted); font-weight:600; }
+    .source-work > details > summary { font-size:17px; }
+    .card-editor #source-list .box { border:0; padding:0; }
+    .card-editor #source-list .source-summary { font-size:19px; }
+    .card-editor #source-list .source-summary .source-badge { font-size:13px; }
+    #card-source-more { justify-self:start; }
+    #card-actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+    .field-heading { position:relative; }
+    .field-help { position:relative; }
+    .field-help-note { position:absolute; z-index:12; inset-block-start:calc(100% + 7px); inset-inline-end:0; inline-size:min(340px,75vw); padding:11px 13px; margin:0; color:var(--text); background:var(--surface); border:1px solid var(--border); box-shadow:0 6px 18px #0002; }
+    .field-heading .field-help-note { inset-inline:0 auto; }
+    .field-help button[aria-expanded="true"] { background:var(--yellow); color:#242424; }
+    #observation-content .observation-overview { max-width:860px; gap:10px; padding:20px 24px; }
+    .observation-overview > strong { font-size:18px; }
+    .observation-overview > [data-overview] { display:grid; grid-template-columns:minmax(110px,1fr) minmax(0,4fr); gap:8px; padding-top:7px; border-top:1px solid var(--border); }
+    .observation-overview > [data-overview]::before { content:attr(data-overview); color:var(--muted); }
+    #obs-overview-state { border-radius:6px; padding:9px 11px; background:var(--soft); font-weight:650; }
+    #observation-chart { height:max(940px,calc(100dvh - 65px)); }
+    @media(max-width:680px) { .card-editor .source-card-layout { grid-template-columns:minmax(0,1fr); } .card-editor #source-status-nav { border-inline-end:0; border-block-end:1px solid var(--border); } #catalogue-head { display:none; } #catalogue-list .candidate, #catalogue-list .candidate:not(:has(input)) { grid-template-columns:minmax(0,1fr); } }
   </style>
 </head>
 <body>
@@ -222,7 +265,7 @@
           <div class="candidate-head note"><span>База и расположение</span><span>Доступ к источникам</span><span></span></div>
           <ul class="candidate-list" id="first-candidates" aria-label="Базы из стандартного стартера 1С" tabindex="0"></ul>
         </section>
-        <div class="inline"><button type="button" class="link" id="first-manual">Добавить вручную</button><button type="button" class="link" id="first-advanced">Другой список или RAS</button><button type="button" class="link" id="first-no-base">Продолжить без известной ИБ</button><button type="button" id="welcome-to-catalogue" hidden>Мои базы</button></div>
+        <div class="inline"><button type="button" class="link" id="first-manual">Добавить вручную</button><button type="button" id="welcome-to-catalogue" hidden>Мои базы</button></div>
         <form class="stack box" id="manual-short" hidden>
           <h2>Добавить базу вручную</h2>
           <label class="field"><span>Название базы</span><input id="manual-short-name" type="text" maxlength="120" required></label>
@@ -233,16 +276,16 @@
           <div class="inline"><button class="primary" type="submit">Выбрать для чата</button><button type="button" id="manual-short-close">Отмена</button></div>
           <p id="manual-short-status" role="status" hidden></p>
         </form>
-        <details class="discovery-details"><summary>Подробности проверки</summary><ul class="note"><li id="discovery-starter">Стандартный список проверяется на компьютере исполнителя.</li><li>Сервер, имя ИБ и тип берутся из найденной записи.</li><li>Доступ к SQL, RAS и журналам подтверждается отдельной проверкой соответствующего источника.</li></ul></details>
+        <details class="discovery-details"><summary>Подробности проверки</summary><ul class="note"><li id="discovery-starter">Стандартный список проверяется на компьютере исполнителя.</li><li>Сервер, имя ИБ и тип берутся из найденной записи.</li><li>Доступ к SQL, RAS и журналам подтверждается отдельной проверкой соответствующего источника.</li></ul><div class="inline"><button type="button" class="link" id="first-advanced">Другой список или RAS</button><button type="button" class="link" id="first-no-base">Продолжить без базы</button></div></details>
       </div>
     </section>
     <section data-view="first-card" class="stack" hidden>
       <div><h1 id="first-base-name" tabindex="-1"></h1><p class="sub" id="first-base-address"></p></div>
-      <section class="box stack" aria-labelledby="first-base-saved">
+      <section class="box stack saved-banner" aria-labelledby="first-base-saved"><span class="saved-tick" aria-hidden="true">✓</span>
         <h2 id="first-base-saved">База сохранена для чата</h2>
         <p id="first-card-help">Вернитесь в свой чат и опишите проблему своими словами.</p>
-        <dl id="first-base-sources"></dl>
       </section>
+      <details class="box" id="first-source-summary"><summary>Доступ к источникам</summary><dl id="first-base-sources"></dl></details>
       <div class="inline"><button type="button" id="first-edit">Настройки источников</button><button type="button" id="first-to-catalogue">Мои базы</button></div>
       <details id="named-reference-box" class="box" hidden>
         <summary>Точная ссылка для чата</summary>
@@ -259,6 +302,7 @@
       </div>
       <label class="field" id="catalogue-search"><span>Найти подключение</span><input type="search" id="catalogue-filter" aria-controls="catalogue-list" placeholder="Название, сервер или Ref" autocomplete="off"></label>
       <p class="note" id="catalogue-empty" role="status" hidden>По этому запросу нет подключений.</p>
+      <div class="candidate-head" id="catalogue-head" aria-hidden="true" hidden><span>Сохранённая база</span><span>Расположение</span><span>Доступ к источникам</span><span></span></div>
       <ul class="candidate-list" id="catalogue-list" aria-label="Сохранённые подключения"></ul>
     </section>
     <section data-view="bases" class="stack">
@@ -322,9 +366,13 @@
     </section>
     <details id="registration-panel" class="box" hidden open><summary>Похожие записи баз</summary><div id="registration-matches" class="stack"></div></details>
     <section data-view="sources" class="stack" hidden>
-      <div class="section-heading"><div><h1 id="sources-heading" tabindex="-1">Источники для анализа</h1><p class="sub" id="sources-subtitle"></p></div><button type="button" id="card-to-catalogue" hidden>Мои базы</button></div>
+      <div class="section-heading"><div><h1 id="sources-heading" tabindex="-1">Источники для анализа</h1><p class="sub" id="sources-subtitle"></p></div><div id="card-actions"><button type="button" id="card-to-catalogue" hidden>К списку баз</button><button type="button" class="primary" id="card-save" hidden>Сохранить изменения</button></div></div>
       <p class="hint" id="source-context"></p>
       <div id="source-suggestions" class="stack"></div>
+      <div class="inline" id="generic-source-add"><label class="field"><span>Добавить источник</span><select id="new-source-type"><option value="tj">Технологический журнал</option><option value="jr">Нативный журнал регистрации</option><option value="source">Исходники 1С · каталог или Git</option><option value="sql">SQL Server / PostgreSQL</option><option value="rac">Кластер 1С · RAS/RAC</option><option value="os">Метрики узлов Windows / Linux</option><option value="client">Клиентский сеанс 1С · Testpilot</option><option value="apdex">Готовые измерения APDEX</option></select></label><button type="button" id="add-source">Добавить</button></div>
+
+      <div id="shared-connections" class="stack"></div>
+      <div class="source-card-layout"><nav id="source-status-nav" class="source-nav" aria-label="Источники выбранной базы" hidden></nav><div class="source-work stack"><p class="note" id="card-source-placeholder" hidden>Выберите источник, чтобы настроить или проверить доступ.</p>
       <div id="file-tj-panel" class="box stack" hidden>
         <div><button type="button" id="find-file-tj">Найти ТЖ файловых баз</button></div>
         <p class="note">Откройте выбранные базы в клиенте 1С на этом компьютере под своей учётной записью.</p>
@@ -334,11 +382,8 @@
         <div><button type="button" id="find-file-jr">Найти ЖР файловых баз</button></div>
         <div id="file-jr-results" class="stack" role="status" aria-live="polite"></div>
       </div>
-      <div class="inline"><label class="field"><span>Добавить источник</span><select id="new-source-type"><option value="tj">Технологический журнал</option><option value="jr">Нативный журнал регистрации</option><option value="source">Исходники 1С · каталог или Git</option><option value="sql">SQL Server / PostgreSQL</option><option value="rac">Кластер 1С · RAS/RAC</option><option value="os">Метрики узлов Windows / Linux</option><option value="client">Клиентский сеанс 1С · Testpilot</option><option value="apdex">Готовые измерения APDEX</option></select></label><button type="button" id="add-source">Добавить</button></div>
-
-      <div id="shared-connections" class="stack"></div>
-      <div class="source-card-layout"><nav id="source-status-nav" class="source-nav" aria-label="Источники выбранной базы" hidden></nav><div class="source-work stack"><div id="source-list" class="stack"></div>
-      <details class="box" id="source-export-help" hidden><summary>Подготовить выгрузку из базы</summary><div id="source-export-help-body" class="stack"></div>
+<div id="source-list" class="stack"></div><button type="button" id="card-source-more" hidden>Добавить ещё источник</button>
+      <details class="box" id="source-export-help" hidden><summary>Подготовить выгрузку из базы</summary>
         <div id="source-export-card-form" class="stack" hidden>
           <div id="source-export-destination"></div>
           <details><summary>Конфигуратор 1С · 8.3.27.1989</summary><div id="source-export-platform"></div></details>
@@ -346,7 +391,7 @@
           <button type="button" class="primary" id="source-export-prepare">Проверить план</button>
           <p id="source-export-result" class="action-status" role="status" hidden></p>
           <label id="source-export-command-label" class="field" hidden><span>Команда для чата или CLI</span><textarea rows="3" id="source-export-command" readonly></textarea></label>
-        </div></details>
+        </div><details id="source-export-help-notes"><summary>Как проходит выгрузка</summary><div id="source-export-help-body" class="stack"></div></details></details>
       <details class="box" id="card-tools" hidden>
         <summary>Инструменты</summary>
         <div class="stack" id="testpilot-tool">
@@ -367,7 +412,7 @@
       <p id="empty-sources" class="note">Источников пока нет. Можно сохранить выбранные базы и вместе с агентом подготовить необходимые данные.</p>
       <p class="hint">Укажите доступные источники и сохраните профиль. Затем вернитесь в чат для проверки доступов и анализа.</p>
       <p class="action-status" id="card-save-status" role="status" hidden></p>
-      <footer><button type="button" data-back="bases" id="advanced-bases">Назад к базам</button><button type="button" id="card-advanced" hidden>Общие настройки профиля</button><button type="button" class="primary" id="card-save" hidden>Сохранить изменения</button><button type="button" class="primary" id="to-review">К сохранению</button></footer>
+      <footer><button type="button" data-back="bases" id="advanced-bases">Назад к базам</button><button type="button" id="card-advanced" hidden>Общие настройки профиля</button><button type="button" class="primary" id="to-review">К сохранению</button></footer>
     </section>
     <section data-view="review" class="stack" hidden>
       <div><h1 id="review-title">Сохранить настройки</h1><p class="sub" id="review-sub">Проверьте состав профиля. Исходные данные останутся по указанным адресам.</p></div>
@@ -381,20 +426,20 @@
       <h1>Замеры</h1>
       <p id="observation-empty" class="box">План, ход наблюдения и сохранённые замеры появятся здесь, когда портал открыт из чата с выбранным расследованием.</p>
       <div id="observation-content" class="stack" hidden>
-      <section class="box stack" aria-label="Обзор наблюдения">
+      <section class="box stack observation-overview" aria-label="Обзор наблюдения">
         <h2>План наблюдения</h2>
         <strong id="obs-overview-operation"></strong>
-        <p id="obs-overview-window" class="note" hidden></p>
-        <p id="obs-overview-condition" class="note" hidden></p>
-        <p id="obs-overview-sources" class="note" hidden></p>
-        <p id="obs-overview-intervals" class="note" hidden></p>
-        <p id="obs-overview-retention" class="note" hidden></p>
+        <p id="obs-overview-window" data-overview="Окно наблюдения" hidden></p>
+        <p id="obs-overview-condition" data-overview="Условие" hidden></p>
+        <p id="obs-overview-sources" data-overview="Источники" hidden></p>
+        <p id="obs-overview-intervals" data-overview="Окно сбора" hidden></p>
+        <p id="obs-overview-retention" data-overview="Хранение" hidden></p>
         <p id="obs-overview-state" role="status"></p>
         <div class="inline observation-actions">
           <button type="button" class="primary" id="observation-start" hidden>Запустить наблюдение</button>
           <button type="button" id="close-observation">Вернуться в чат</button>
-          <button type="button" id="refresh-observation">Обновить состояние</button>
-          <button type="button" id="open-timeline" aria-controls="observation-chart" hidden>Открыть хронологию</button>
+          <button type="button" class="link" id="refresh-observation">Обновить состояние</button>
+          <button type="button" id="open-timeline" aria-controls="observation-chart" hidden>Открыть сохранённый замер</button>
         </div>
         <details id="obs-run-reference" hidden>
           <summary>Ссылка на сохранённый результат</summary>
@@ -579,6 +624,7 @@
       const discoveryPreview = {first:null, starter:null, ras:null};
       const rasFeedback = new Map();
       const sourceChecks = new Map();
+      let savedSourceChecks = [];
       const profileBaseLimit = 100;
 
       let cardBase = null;
@@ -650,8 +696,8 @@
         control.setAttribute('aria-describedby',note.id);
         button.addEventListener('click',()=>openFieldHelp(button,note));
         badge.append(button);
+        badge.append(note);
         head.append(badge);
-        control.before(note);
         return field;
       }
       function sourceBadge(state, text, time) {
@@ -659,7 +705,9 @@
         badge.dataset.state = state;
         const mark = element('span', {verified:'✓', restricted:'!', pending:'…', configured:'○', absent:'–'}[state] || '·', 'badge-mark');
         mark.setAttribute('aria-hidden','true');
-        badge.append(mark, element('span', time ? text + ' · ' + new Date(time).toLocaleString('ru-RU') : text));
+        const description=time ? text + ' · ' + new Date(time).toLocaleString('ru-RU') : text;
+        badge.title=description;
+        badge.append(mark, element('span', description,'badge-text'));
         return badge;
       }
       function sourceStatus(source, baseId) {
@@ -667,8 +715,12 @@
           const [id, base] = JSON.parse(key);
           return id === source.id && (!base || !baseId || base === baseId);
         });
-        if (!entry) return ['configured','Требует проверки'];
-        const result = entry[1];
+        const savedResult=[...savedSourceChecks].reverse().find(row=>row.source_id===source.id
+          && (!row.base_id || !baseId || row.base_id===baseId));
+        const result=entry?.[1] || savedResult;
+        return result ? sourceCheckBadge(result) : ['configured','Требует проверки'];
+      }
+      function sourceCheckBadge(result) {
         const seen = result.checked_ui_at;
         if (['access_denied','credential_reference_unresolved'].includes(result.status) ||
             ['authentication_refused','permission_denied','infobase_admin_required'].includes(result.reason))
@@ -682,39 +734,83 @@
       function cardSources(base) {
         return activeSources().filter(source => !base || source.base_ids.includes(base.id));
       }
+      let cardPane = null;
+      let cardType = null;
       function renderSourceNavigation() {
         const nav = q('#source-status-nav');
         nav.replaceChildren();
         const base = cardBase && state.bases.find(row=>row.id === cardBase.id);
         if (!base) return;
         const sources = cardSources(base);
-        for (const [type,label] of Object.entries(typeNames)) {
-          if (serverOnly(type) && base.mode !== 'server') continue;
-          const matches = sources.filter(item=>item.type === type);
-          const items = matches.length ? matches : [null];
-          for (const source of items) {
-            const button = element('button');
-            button.type = 'button';
-            button.append(element('strong',label),sourceBadge(...(source ? sourceStatus(source,base.id) : ['absent','Не добавлен'])));
-            if (source && (source.path || source.host)) button.append(element('span',source.path || source.host,'note'));
-            button.addEventListener('click', () => {
-              const panel = source && Array.from(q('#source-list').children).find(item=>item.dataset.sourceId === source.id);
-              if (panel) {
-                panel.open = true;
-                const summary = panel.querySelector('summary');
-                summary.focus();
-                panel.scrollIntoView({block:'nearest'});
-              } else {
-                q('#new-source-type').value = type;
-                q('#add-source').click();
-              }
-            });
-            nav.append(button);
+
+        const groups = [
+          ['Данные базы',['tj','jr','source']],
+          ['Серверы и метрики',['rac','sql','os']],
+          ['Клиент',['client','apdex']],
+          ['Комплект',['tools']],
+        ];
+        for (const [heading,types] of groups) {
+          nav.append(element('strong',heading,'source-group'));
+          for (const type of types) {
+            if (serverOnly(type) && base.mode !== 'server') continue;
+            const label=type==='tools' ? 'Инструменты' : typeNames[type];
+            const matches = sources.filter(item=>item.type === type);
+            for (const source of (matches.length ? matches : [null])) {
+              const button = element('button');
+              button.type = 'button';
+              const panel=source?.id || type;
+              button.dataset.sourcePane=panel;
+              const status=source ? sourceStatus(source,base.id) :
+                type==='tools' ? ['configured','Проверка инструментов'] : ['absent','Не добавлен'];
+              button.append(element('strong',label),sourceBadge(...status));
+              button.setAttribute('aria-current',String(cardPane===panel));
+              if (matches.length>1) button.append(element('span',source.path || source.host || source.id,'note'));
+              button.addEventListener('click', () => {
+                if (source || type==='tools' || type==='source') {
+                  selectSourcePane(panel,type);
+                } else {
+                  q('#new-source-type').value = type;
+                  q('#add-source').click();
+                }
+              });
+              nav.append(button);
+            }
           }
         }
       }
+      function selectSourcePane(pane,type) {
+        cardPane=pane;cardType=type;
+        renderSources(state.sources.some(row=>row.id===pane) ? pane : undefined);
+      }
+      function showSourcePane() {
+        const exportPanel=q('#source-export-help'), tools=q('#card-tools'), more=q('#card-source-more');
+        const list=q('#source-list');
+        list.hidden=Boolean(cardBase && ['tools','source'].includes(cardPane));
+        for (const panel of list.children) {
+          const active=panel.dataset.sourceId===cardPane;
+          panel.hidden=Boolean(cardBase && !active);
+          if(cardBase && active) panel.open=true;
+        }
+        if(!cardBase) {more.hidden=true;return;}
+        exportPanel.hidden=cardType!=='source' || !sourceHelp?.sources.source.export_help;
+        tools.hidden=cardPane!=='tools';
+        if(!exportPanel.hidden) exportPanel.open=true;
+        q('#source-export-help-notes').open=cardBase.mode!=='file';
+        if(!tools.hidden) tools.open=true;
+        q('#file-tj-panel').hidden ||= cardType!=='tj';
+        q('#file-jr-panel').hidden ||= cardType!=='jr';
+        q('#card-source-placeholder').hidden=Boolean(cardPane);
+        more.hidden=!cardType || cardType==='tools';
+        more.textContent=cardPane==='source'?'Указать готовую папку или Git':'Добавить ещё источник';
+      }
+      q('#card-source-more').addEventListener('click',()=>{
+        if(!cardType) return;
+        q('#new-source-type').value=cardType;
+        q('#add-source').click();
+      });
       function openSourceCard(base) {
         cardBase = base;
+        cardPane=null; cardType=null;
         step = 'sources';
         renderSources();
         renderStep();
@@ -816,6 +912,7 @@
         fileJournalResults=[];fileTjResults=[];previousFileChecks.clear();q('#file-jr-results').replaceChildren();q('#file-tj-results').replaceChildren();q('#preflight-results').replaceChildren();
         q('#registration-panel').hidden=true;q('#source-suggestions').replaceChildren();message('');
         sourceChecks.clear();
+        savedSourceChecks=[];
         if (cardBase && step === 'sources') renderSourceNavigation();
         root.querySelectorAll('[data-source-check-status]').forEach(box => noticeAt(box, ''));
       }
@@ -1210,6 +1307,15 @@
         const ref = /(?:^|;)\s*Ref\s*=\s*(?:"((?:[^"]|"")*)"|([^;]+))/i.exec(base.connection);
         return ref ? (ref[1] ?? ref[2]).trim().replaceAll('""', '"') : base.name;
       }
+      function locationLabel(base) {
+        const raw=base.connection || '';
+        const server=/(?:^|;)\s*Srvr\s*=\s*(?:"((?:[^"]|"")*)"|([^;]+))/i.exec(raw);
+        if (!server) return raw;
+        const host=(server[1] ?? server[2]).trim().replaceAll('""','"');
+        const match=/(?:^|;)\s*Ref\s*=\s*(?:"((?:[^"]|"")*)"|([^;]+))/i.exec(raw);
+        const ref=match ? (match[1] ?? match[2]).trim().replaceAll('""','"') : '';
+        return ref ? host+' / '+ref : host;
+      }
       function renderDiscovery(kind, resetScroll=false) {
         const first = kind === 'first';
         const found = discoveryPreview[kind];
@@ -1234,7 +1340,12 @@
           const row = element('li', undefined, 'candidate');
           const content = element('div');
           const name = displayBaseName(base);
-          content.append(element('strong', name), element('p', base.connection || modeNames[base.mode], 'note connection-address'));
+          if(first) {
+            content.classList.add('candidate-base');
+            const icon=element('span',base.mode==='file'?'▱':base.mode==='server'?'▤':'○','candidate-icon');
+            icon.setAttribute('aria-hidden','true');content.append(icon);
+          }
+          content.append(element('strong', name), element('p', locationLabel(base) || modeNames[base.mode], 'note connection-address'));
           if (first) {
             const status = element('div');
             status.append(sourceBadge('configured','Адрес известен'),element('p',modeNames[base.mode] + ' · чтение не проверено','note'));
@@ -1277,7 +1388,7 @@
         q('#' + kind + '-filter').value = '';
         renderDiscovery(kind, true);
         if (!found) return;
-        noticeAt(q('#' + kind + '-status'), found.bases.length ? '' : 'В списке не найдено баз.');
+        noticeAt(q('#' + kind + '-status'), found.bases.length ? (kind==='first' ? 'Список баз 1С прочитан.' : '') : 'В списке не найдено баз.');
         if (found.bases.length) requestAnimationFrame(() => {
           if (discoveryPreview[kind] === found) q('#' + kind + '-filter').focus();
         });
@@ -1652,10 +1763,21 @@
           exportHelp.steps.forEach(text=>steps.append(element('li',text)));exportBody.append(steps,element('p',exportHelp.scope,'note'));
         }
         const box = q('#source-list'); const previousOpen = new Set([...box.querySelectorAll('details[open]')].map(node => node.dataset.sourceId)); box.replaceChildren();
+        if(cardBase) {
+          const available=cardSources(cardBase);
+          if(openId) {
+            const item=available.find(row=>row.id===openId);
+            if(item) {cardPane=item.id;cardType=item.type;}
+          } else if(!cardPane || !['tools','source'].includes(cardPane) && !available.some(row=>row.id===cardPane)) {
+            cardPane=available[0]?.id || null;
+            cardType=available[0]?.type || null;
+          }
+        }
+        q('#generic-source-add').hidden=Boolean(cardBase);
         const bases = selectedBases(); const serverCount = cardBase ? Number(cardBase.mode === 'server') : eligibleBases('sql').length;
         const header = q('#sources-heading');
         header.textContent = cardBase ? displayBaseName(cardBase) : 'Источники для анализа';
-        q('#sources-subtitle').textContent = cardBase ? cardBase.connection || modeNames[cardBase.mode] : 'У каждого источника свой адрес. Общий ресурс можно связать с несколькими базами.';
+        q('#sources-subtitle').textContent = cardBase ? [modeNames[cardBase.mode],locationLabel(cardBase)].filter(Boolean).join(' · ') : 'У каждого источника свой адрес. Общий ресурс можно связать с несколькими базами.';
         for (const id of ['source-status-nav','card-tools','card-to-catalogue','card-advanced','card-save']) q('#'+id).hidden = !cardBase;
         for (const id of ['source-context','advanced-bases','to-review']) q('#'+id).hidden = Boolean(cardBase);
         root.classList.toggle('card-editor',Boolean(cardBase));
@@ -1786,6 +1908,7 @@
           remove.addEventListener('click', () => { markChanged(); state.sources = state.sources.filter(item => item.id !== source.id); renderSources(); }); fields.append(remove); card.append(fields); box.append(card);
         });
         q('#empty-sources').hidden = !!cardSources(cardBase).length;
+        showSourcePane();
         renderSourceNavigation();
         const test = cardSources(cardBase).find(source => source.type === 'client');
         q('#testpilot-status').textContent = test ? sourceStatus(test,cardBase?.id)[1] : 'Подготовка не проверена';
@@ -2185,7 +2308,7 @@
         markChanged(); const type = q('#new-source-type').value; const eligible = eligibleBases(type).filter(base=>!cardBase || base.id === cardBase.id); if (!eligible.length) { message('Для этого источника нет подходящих выбранных баз.',true); return; }
         const source = {id:nextId('source'),type,path:'',host:'',base_ids:eligible.length === 1 ? [eligible[0].id] : [],settings:defaults(type)}; state.sources.push(source); renderSources(source.id);
         const panel = [...q('#source-list').children].find(item=>item.dataset.sourceId === source.id);
-        if (panel) { panel.querySelector('summary').focus(); panel.scrollIntoView({block:'nearest'}); }
+        if (panel) { panel.querySelector('summary').focus({preventScroll:Boolean(cardBase)}); if(!cardBase) panel.scrollIntoView({block:'nearest'}); }
         } finally {q('#add-source').disabled=false;}
       }));
       root.querySelectorAll('[data-step]').forEach(button => button.addEventListener('click', () => perform(()=>navigate(button.dataset.step))));
@@ -2308,7 +2431,12 @@
         const plan = data.plan, run = data.run || {};
         observationOffer = data.investigation_revision === investigation.revision ? data.launch : null;
         q('#observation-start').hidden = !observationOffer;
-        const dates = value => String(value || '').replace('T', ' ').replace(/\.\d+(?=[+-]|Z|$)/, '');
+        const dates = value => {
+          const parts = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2})$/.exec(value || '');
+          if(!parts) return String(value || '');
+          const [,year,month,day,time,zone]=parts;
+          return day+'.'+month+'.'+year+' в '+time+' UTC'+(['Z','+00:00'].includes(zone)?'':zone);
+        };
         const show = (selector, value) => {
           q(selector).textContent = value || '';
           q(selector).hidden = !value;
@@ -2318,11 +2446,13 @@
         const title = plan?.operations?.[0] || data.operation;
         show('#obs-overview-operation', title || (plan ? 'Расследование ' + investigation.investigation_id : 'План ещё не сохранён'));
         show('#obs-overview-window', plan?.start && plan?.end ? dates(plan.start) + ' — ' + dates(plan.end) : '');
-        show('#obs-overview-condition', observationOffer?.event ? 'Условие · ' + observationOffer.event : plan?.measurement?.start_condition);
-        show('#obs-overview-sources', columns.length ? (data.execution_source_ids ? 'В запуске · ' : 'В плане · ') + columns.map(observationSourceLabel).join(' / ') : '');
+        const event=observationOffer?.event;
+        const eventNames={EXCP:'В журнале появится исключение 1С',TTIMEOUT:'В журнале появится запись об истечении времени ожидания',TDEADLOCK:'В журнале появится запись о взаимной блокировке'};
+        show('#obs-overview-condition', event ? eventNames[event] || 'В журнале появится событие '+event : plan?.measurement?.start_condition);
+        show('#obs-overview-sources', columns.length ? columns.map(observationSourceLabel).join(' / ') : '');
         const intervals = (run.investigation_revision === data.investigation_revision ? run.intervals : null) || observationOffer;
         show('#obs-overview-intervals', intervals ?
-          'До события ' + intervals.before_seconds + ' с · после события ' + intervals.after_seconds + ' с · шаг ' + intervals.step_seconds + ' с' + (observationOffer ? ' · ' + bytes(observationOffer.max_bytes) : '') : '');
+          intervals.before_seconds + ' с до события · ' + intervals.after_seconds + ' с после' : '');
         const keep = run.investigation_revision === data.investigation_revision ? run.retention?.retain_until : null;
         const retention = keep ? 'Хранение до ' + dates(keep) :
           Number.isInteger(plan?.retention_days) ? 'Хранение после завершения ' + plan.retention_days + ' дн.' : '';
@@ -2451,6 +2581,8 @@
         noticeAt(observationStatus, 'Вернитесь в текущий чат. Вкладку можно закрыть.');
       });
       function adoptProfile(profile, view) {
+        sourceChecks.clear();
+        savedSourceChecks=[];
         editorProfile = profile;
         state = view;
         selected = new Set(state.bases.map(base => base.id));
@@ -2492,6 +2624,7 @@
         }
         adoptProfile(opened.editor?.profile || null,
           opened.editor?.view || {schema_version:1,name:'',bases:[],sources:[]});
+        savedSourceChecks=opened.source_checks || [];
         renderBases();
         if (reference) {
           cardReference = reference;
@@ -2532,12 +2665,14 @@
       }
       function showSavedCard(view, base, reference=null) {
         namedReference = reference;
+        if(reference) savedSourceChecks=[];
         cardReference = reference;
         cardBase = base;
         q('#first-base-name').textContent = displayBaseName(base);
-        q('#first-base-address').textContent = base.connection || modeNames[base.mode];
+        q('#first-base-address').textContent = [modeNames[base.mode],locationLabel(base)].filter(Boolean).join(' · ');
         q('#first-base-saved').textContent = investigation && !reference ? 'База сохранена для чата' : 'Подключение сохранено';
-        q('#first-card-help').hidden = Boolean(reference);
+        q('#first-card-help').hidden = false;
+        q('#first-source-summary').open = false;
         q('#named-reference-box').hidden = !reference;
         q('#named-reference-box').open = false;
         q('#named-reference').value = reference ? JSON.stringify(reference, null, 2) : '';
@@ -2618,8 +2753,9 @@
         const status = q('#catalogue-status');
         const items = [];
         if (editableSnapshot && !pinned.length) {
-          items.push({name:editableSnapshot.name,bases:editableBases,open:() => {
+          items.push({name:editableSnapshot.name,bases:editableBases,source_types:[...new Set((editableView?.sources || []).map(row=>row.type))],source_checks:catalogue.active_profile?.source_checks,open:() => {
             if (editableView) adoptProfile(structuredClone(editableSnapshot),structuredClone(editableView));
+            savedSourceChecks=catalogue.active_profile?.profile_revision===editableSnapshot.revision ? catalogue.active_profile.source_checks || [] : [];
             if (editableBases.length === 1) openSourceCard(selectedBases()[0]);
             else { openBaseSettings(); q('#environment-name').focus(); }
           }});
@@ -2635,11 +2771,23 @@
           const summary = element('div');
           const address = item.bases.map(base => {
             const name = displayBaseName(base);
-            const location = base.connection || modeNames[base.mode];
+            const location = locationLabel(base) || modeNames[base.mode];
             return name === item.name ? location : name + ' · ' + location;
           }).join(' / ');
-          summary.append(element('strong', item.name), element('p', address, 'note'));
-          row.dataset.search = (item.name + ' ' + address).toLocaleLowerCase('ru');
+          summary.append(element('strong', item.name));
+          const place=element('div');
+          place.append(element('span', [...new Set(item.bases.map(base=>modeNames[base.mode]))].join(' / ')),element('small',address,'note connection-address'));
+          const access=element('div');
+          const kinds=item.source_types || [];
+          const statuses=(item.source_checks || []).map(sourceCheckBadge);
+          const confirmed=statuses.filter(([kind])=>kind==='verified').length;
+          const restricted=statuses.filter(([kind])=>kind==='restricted').length;
+          access.append(element('strong',kinds.length ? 'Типов источников: '+kinds.length : 'Источники не настроены'));
+          if(confirmed || restricted) {
+            access.append(element('p',[confirmed ? 'Проверок пройдено: '+confirmed : '',
+              restricted ? 'Нужны права: '+restricted : ''].filter(Boolean).join(' · '),'note'));
+          } else if(kinds.length) access.append(element('p','Доступ ещё не подтверждён','note'));
+          row.dataset.search = (item.name + ' ' + address + ' ' + item.bases.map(base=>base.connection).join(' ')).toLocaleLowerCase('ru');
           const button = element('button', 'Открыть карточку');
           button.type = 'button';
           button.setAttribute('aria-label', 'Открыть карточку ' + item.name + ' · ' + address);
@@ -2657,10 +2805,11 @@
             });
             row.append(choose);
           }
-          row.append(summary, button);
+          row.append(summary, place, access, button);
           list.append(row);
         }
         list.hidden = !items.length;
+        q('#catalogue-head').hidden=!items.length || Boolean(investigation);
         q('#catalogue-search').hidden = !items.length;
         q('#catalogue-filter').value = '';
         filterCatalogue();
