@@ -11,7 +11,7 @@ import sys
 from . import input_files, operation_state as fs
 from .inputs import InputError
 from .knowledge import load_library
-from .release_packages import (PLUGIN, LIMITS, compare_packages, installed_inventory, read_package)
+from .release_packages import (PLUGIN, LIMITS, compare_packages, installed_inventory, package_member_byte_limit, read_package)
 from .storage import ROOT
 from .update_state import inspect_state, supports
 
@@ -152,7 +152,7 @@ def _verify_tree(root, expected, *, installed=False, observe_python_cache=False)
                 continue
             if relative not in expected:
                 raise InputError('staged package has an unexpected file')
-            input_files.read(path, LIMITS['max_file_bytes'],expected=expected[relative])
+            input_files.read(path, package_member_byte_limit(relative),expected=expected[relative])
             found.add(relative)
     if found!=set(expected):
         raise InputError('staged package is missing expected files')

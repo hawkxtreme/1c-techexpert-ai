@@ -17,6 +17,9 @@ def build(output):
              ROOT / 'scripts/sc01_experiment_plan.py', ROOT / 'scripts/sc01_experiment_report.py', ROOT / 'scripts/sc01_verification.py',
              ROOT / 'scripts/generate_bundle_manifest.py', ROOT / 'evaluations/sc01-codex-skill.md',
              ROOT / 'evaluations/mcp-sc01.xml', ROOT / 'scripts/mcp_sc01_smoke.py']
+    from src.techexpert.release_packages import KNOWLEDGE_DOCUMENTS
+
+    files.extend(ROOT / name for name in KNOWLEDGE_DOCUMENTS)
     files.extend(ROOT/'infrastructure/lab'/name for name in ('README.md','Dockerfile.onec','Dockerfile.postgres',
                  'onec-entrypoint.sh','postgres-entrypoint.sh','compose.yaml','pgpro-key.asc'))
     # Only these reviewed, nonprivate capture excerpts are shipped as test data.

@@ -220,8 +220,11 @@ def inspect_state(state):
     def inspect_source_types(value):
         from .profiles import SUPPLEMENTAL_SOURCE_TYPES
 
-        if value and any(row.get('type') in SUPPLEMENTAL_SOURCE_TYPES for row in value.get('sources', [])):
+        rows = (value or {}).get('sources', ())
+        if any(row.get('type') in SUPPLEMENTAL_SOURCE_TYPES for row in rows):
             schemas['profile-source-types'].add(1)
+        if any(row.get('type') == 'tj' and {'logcfg_path','process_name'} & row.get('settings', {}).keys() for row in rows):
+            schemas['profile-source-types'].add(2)
 
     def inspect(state):
         profiles = state/'profiles'

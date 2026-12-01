@@ -7,7 +7,7 @@ from pathlib import Path
 from src.techexpert import operation_state as fs
 from src.techexpert.inputs import InputError,json_value,read_snapshot
 from src.techexpert.knowledge import load_library
-from src.techexpert.readiness import _inventory,canonical,MANIFEST
+from src.techexpert.readiness import _inventory,canonical,MANIFEST,MAX_INVENTORY_BYTES,member_byte_limit
 
 KNOWLEDGE=('cases/SC01-time-boundaries.md','cases/SC01-native-tj-boundaries.md',
            'cases/SC01-job-lifecycle.md','playbooks/slow-background-job.md')
@@ -64,7 +64,7 @@ def _source(root):
     if json_value(raw.decode('utf-8'),reject_duplicates=True)!=doc:raise InputError('source inventory changed')
     total=0;data={}
     for name,expected in doc['members'].items():
-        item=read_snapshot(fs.safe(root/name),min(1024*1024,8*1024*1024-total));total+=len(item)
+        item=read_snapshot(fs.safe(root/name),min(member_byte_limit(name),MAX_INVENTORY_BYTES-total));total+=len(item)
         if hashlib.sha256(canonical(item)).hexdigest()!=expected:raise InputError('source member changed: '+name)
         data[name]=item
     return doc,data,hashlib.sha256(canonical(raw)).hexdigest()

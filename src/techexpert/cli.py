@@ -68,6 +68,7 @@ def main(argv=None):
     monitor = commands.add_parser('observation-monitor', help='review and inspect a configured native journal event window')
     monitor_steps = monitor.add_subparsers(dest='monitor_step', required=True)
     monitor_steps.add_parser('preview').add_argument('document', type=Path)
+    monitor_steps.add_parser('prepare-portal', help='save an exact plan for one operator click').add_argument('document', type=Path)
     monitor_snapshot = monitor_steps.add_parser('snapshot')
     monitor_snapshot.add_argument('document', type=Path)
     monitor_snapshot.add_argument('--expected-sha256', required=True)
@@ -613,12 +614,16 @@ def main(argv=None):
                                       reject_duplicates=True)
                 handoff = mcp_observation.normalize(dict(action='handoff', handoff=document), capabilities)
                 result = mcp_observation.execute(args.state_dir, handoff)['data']
-            elif args.monitor_step in ('preview', 'snapshot', 'start', 'save-settings'):
+            elif args.monitor_step in ('preview', 'prepare-portal', 'snapshot', 'start', 'save-settings'):
                 document = json_value(read_snapshot(args.document, 256 * 1024).decode('utf-8-sig'), reject_duplicates=True)
                 if args.monitor_step == 'save-settings':
                     result = observation_settings.save_request(args.state_dir, document)
                 elif args.monitor_step == 'preview':
                     result = observation_monitor.preview(args.state_dir, document)
+                elif args.monitor_step == 'prepare-portal':
+                    from .portal_observation import prepare
+
+                    result = prepare(args.state_dir, document)
                 elif args.monitor_step == 'snapshot':
                     result = observation_monitor.snapshot(args.state_dir, document, expected_sha256=args.expected_sha256)
                 else:

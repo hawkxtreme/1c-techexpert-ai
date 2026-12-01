@@ -1082,7 +1082,7 @@ class GuiHTTPTests(unittest.TestCase):
         self.origin = self.server.origin
         status, _, page = self.request('GET', '/', token=False)
         self.assertEqual(status, 200)
-        for label in ('Подключения', 'Замеры', 'База знаний'):
+        for label in ('Мои базы', 'Замеры', 'База знаний'):
             self.assertIn(label.encode(), page)
         status, _, raw = self.request('GET', '/api/observation-settings')
         self.assertEqual(status, 200, raw)
@@ -1104,6 +1104,8 @@ class GuiHTTPTests(unittest.TestCase):
         with ZipFile(path, 'w') as archive:
             for name in ('index.html', 'all-search.html', 'archives.html', 'registries.html'):
                 archive.writestr(name, '<!doctype html><head></head><h1>Research library</h1>')
+            index = Path(__file__).resolve().parents[1] / 'knowledge/index.json'
+            archive.writestr('plugin/knowledge/index.json', index.read_bytes())
             archive.writestr('plugin/techexpert.py', 'not part of the browser library')
         self.server, _ = self.start_server(expert_library=path)
         self.origin = self.server.origin

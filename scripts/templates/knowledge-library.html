@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Библиотека эксперта 1С · TechExpert</title>
+<style>
+:root{color-scheme:light;--ink:#222318;--muted:#575b50;--border:#d8d9ce;--paper:#fff;--bg:#f7f7f2;--yellow:#ffda20;--deep:#25271e;--radius:10px}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--bg);font:16px/1.5 Inter,"Segoe UI",Arial,sans-serif}
+button,input,select{font:inherit}
+button{color:inherit;cursor:pointer}
+a{color:inherit;text-decoration-thickness:1px;text-underline-offset:3px}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:3px solid #775600;outline-offset:3px}
+[hidden]{display:none!important}
+.skip{position:absolute;top:-100px;left:16px;z-index:5;background:var(--yellow);padding:8px 14px}
+.skip:focus{top:4px}
+.wrap{width:min(1280px,100%);margin-inline:auto;padding-inline:clamp(18px,4.6vw,76px)}
+.mast{background:var(--deep);color:#fff}
+.mast-inner{height:62px;display:flex;align-items:center;justify-content:space-between;gap:16px}
+.brand{display:inline-flex;gap:10px;align-items:center;font-size:17px;font-weight:700;letter-spacing:-.035em;text-decoration:none}
+.brandmark{position:relative;width:32px;height:32px;border-radius:8px;background:var(--yellow);display:flex;gap:3px;justify-content:center;align-items:center}
+.brandmark i{display:block;background:var(--deep);border-radius:3px;width:4px;height:15px}
+.brandmark i:nth-child(2){height:22px}.brandmark i:nth-child(3){height:10px}
+.revision{font-size:13px;color:#e0e2d4;font-variant-numeric:tabular-nums}
+.hero{background:#fffffc;border-bottom:1px solid var(--border)}
+.hero-inner{padding-top:clamp(25px,4.5vw,58px)}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(33px,4.2vw,54px);font-weight:680;line-height:1.08;letter-spacing:-.047em;text-wrap:balance}
+.search-field{max-width:810px;margin-top:23px;display:flex;position:relative;align-items:center}
+.search-field::before{content:"";position:absolute;left:18px;width:14px;height:14px;border:2px solid #626559;border-radius:100%;pointer-events:none}
+.search-field::after{content:"";position:absolute;left:30px;top:calc(50% + 5px);width:8px;height:2px;transform:rotate(48deg);background:#626559;pointer-events:none}
+.search-field input{appearance:none;width:100%;height:52px;padding:0 45px 0 48px;border:1px solid #a5a798;border-radius:8px;background:#fff;color:var(--ink);font-size:16px}
+.search-field input::-webkit-search-cancel-button{display:none}
+.search-field input::placeholder{color:#66695f}
+.clear{position:absolute;right:5px;top:4px;width:42px;height:42px;border:0;background:transparent;font-size:24px;color:var(--muted)}
+.tabs{display:flex;gap:clamp(12px,3vw,35px);margin-top:18px}
+.tab{border:0;border-bottom:4px solid transparent;background:transparent;padding:14px 0 11px;display:inline-flex;align-items:center;gap:7px;font-size:16px;font-weight:600;color:var(--muted)}
+.tab:hover,.filter:hover,.back:hover{color:var(--ink)}
+.tab[aria-pressed="true"]{border-color:var(--yellow);color:var(--ink)}
+.tab-count{font-size:12px;font-weight:630;background:#edeee7;color:#4e5246;padding:1px 7px;border-radius:20px}
+.tab[aria-pressed="true"] .tab-count{background:#fff2a6;color:#433b11}
+.layout{display:grid;grid-template-columns:clamp(185px,23%,255px) minmax(0,1fr);gap:clamp(20px,3.9vw,57px);padding-block:32px 78px;align-items:start}
+.filter-heading,.meta{font-size:13px;color:var(--muted)}
+.filter-heading{font-weight:660;margin-bottom:10px}
+.filters{display:grid;gap:2px;max-height:72vh;overflow:auto;padding:3px 4px 4px 0}
+.filter{border:0;background:transparent;text-align:left;border-radius:6px;padding:9px 10px;line-height:1.38;width:100%;font-size:14px;display:flex;gap:10px;align-items:baseline;justify-content:space-between}
+.filter:hover{background:#eeeeE5}
+.filter[aria-pressed="true"]{background:#fff0a0;color:#302b11;font-weight:650}
+.filter-number{color:#5c6053;font-size:12px;font-variant-numeric:tabular-nums}
+.filter-mobile{display:none}
+.status-filter{display:grid;gap:5px;margin:0 0 17px;font-size:13px;font-weight:650;color:var(--muted)}
+.status-filter select{width:100%;min-width:0;background:#fff;color:var(--ink);border:1px solid #b2b5a5;border-radius:6px;padding:8px;font-size:14px;font-weight:400}
+.basis-note{font-size:14px;color:var(--muted);margin:-3px 0 15px}
+.list-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding-bottom:14px}
+.list-head h2{font-size:clamp(21px,2.2vw,29px);line-height:1.2;letter-spacing:-.03em;font-weight:660}
+.list-count{flex:none;color:var(--muted);font-size:13px}
+.list{list-style:none;padding:0;margin:0;border:1px solid var(--border);border-radius:var(--radius);background:var(--paper);overflow:hidden}
+.list:empty{display:none}
+.list li+li{border-top:1px solid #e3e4db}
+.row{display:grid;grid-template-columns:minmax(0,1fr) 22px;gap:2px 16px;padding:16px 18px;text-decoration:none;align-items:start}
+.row:hover{background:#fffdef}
+.row:focus-visible{outline-offset:-3px}
+.row-meta,.row-note{font-size:13px;color:var(--muted);line-height:1.45;overflow-wrap:anywhere}
+.row-title{font-size:clamp(16px,1.65vw,20px);line-height:1.34;letter-spacing:-.018em;font-weight:620;grid-column:1;overflow-wrap:anywhere}
+.row-note{grid-column:1;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.row-arrow{grid-column:2;grid-row:1/4;align-self:center;font-size:20px;color:#5e6355}
+.measure summary{cursor:pointer;list-style:none}.measure summary::-webkit-details-marker{display:none}
+.measure[open] summary{border-bottom:1px solid var(--border)}
+.measure-body{background:white;border:1px solid var(--border);border-top:0;padding:14px 18px 18px;overflow-wrap:anywhere}
+.measure-body dl{display:grid;grid-template-columns:minmax(95px,1fr) 2fr;gap:0;margin:0 0 14px}
+.measure-body dt,.measure-body dd{margin:0;padding:4px 6px;border-bottom:1px solid #ecede5}
+.measure-body dt{color:var(--muted)}.measure-body dd{font-variant-numeric:tabular-nums}
+.measure-body p{font-size:14px;margin:7px 0;color:var(--muted)}.measure-body a,.measurement-guide a{text-decoration-color:#a79834}
+.series{margin:12px 0}.series summary{cursor:pointer;color:var(--ink);font-weight:650}
+.series summary::before{content:"▸ "}.series[open]>summary::before{content:"▾ "}
+.series table{margin-top:8px;min-width:0}.series th,.series td{padding:5px 9px}
+.empty{background:#fff;border:1px dashed #b9bcad;border-radius:8px;padding:24px}
+.empty p{color:var(--muted);margin-top:6px}
+.more,.back,.reset{border:1px solid #a4a797;border-radius:7px;background:#fff;font-size:14px;font-weight:600;padding:9px 14px}
+.more{display:block;margin:16px auto 0}.reset{margin-top:12px}.more:hover,.reset:hover,.back:hover{background:#fff6bc}
+.reader{padding-top:24px;padding-bottom:90px;max-width:1030px}
+.back{margin-bottom:16px}
+.sheet{background:#fff;border:1px solid var(--border);border-radius:12px;padding:clamp(22px,4.7vw,62px);box-shadow:0 4px 20px #23271b06;overflow-wrap:anywhere}
+.article-meta{display:flex;gap:6px 12px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.tag{display:inline-block;font-size:12px;background:#eeefe6;color:#4e5245;border-radius:4px;padding:3px 7px}
+.tag.lab{background:#fff1a1;color:#423908}
+.sheet h1{font-size:clamp(28px,3.6vw,44px);line-height:1.12;letter-spacing:-.038em}
+.prose,.article-details{margin-top:23px;font-size:clamp(16px,1.4vw,18px);line-height:1.64}
+.prose>*+*{margin-top:15px}
+.prose h2,.prose h3,.appendix h2{line-height:1.25;letter-spacing:-.025em;margin-top:28px;font-size:24px}
+.prose h3{font-size:20px}
+.prose ul,.prose ol,.appendix ul{padding-left:24px}
+.prose li+li,.appendix li+li{margin-top:7px}
+.prose code{font: .9em/1.5 "Cascadia Mono",Consolas,monospace;background:#f1f1e9;padding:2px 4px;border-radius:3px}
+.prose pre,.table-scroll{max-width:100%;overflow:auto}
+.prose pre{padding:14px;background:#f2f3eb}.prose pre code{background:transparent;white-space:pre}
+.prose blockquote{border-left:3px solid var(--yellow);margin-left:0;padding-left:14px}
+.table-scroll{border:1px solid var(--border);border-radius:6px}
+table{border-collapse:collapse;width:100%;min-width:340px;text-align:left;font-size:15px}
+th,td{padding:10px 12px;vertical-align:top;border:1px solid #e1e3d7}th{background:#f3f4ec}
+.prose a,.appendix a{text-decoration-color:#a79834}
+.project-ref{border-bottom:1px dotted #b7b9a9}
+.article-details{font-size:15px;background:#fffae0;border-left:3px solid var(--yellow);padding:12px 16px}
+.article-details summary{cursor:pointer;font-weight:650}
+.article-details p{margin:7px 0}.appendix{margin-top:26px;border-top:1px solid var(--border)}
+.appendix h2{font-size:20px;margin-top:22px}.appendix ul{margin-bottom:0}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+@media(max-width:760px){
+ .mast-inner{height:50px}.hero-inner{padding-top:23px}.search-field{margin-top:16px}.search-field input{height:48px}.clear{top:2px}
+ .tabs{gap:16px;margin-top:8px}.tab{font-size:14px;gap:4px;padding:12px 0 9px}.tab-count{font-size:11px;padding:1px 5px}
+ .layout{grid-template-columns:minmax(0,1fr);gap:16px;padding-top:17px}.filters,.filter-heading{display:none}
+ .filter-mobile{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:14px}.filter-mobile select{flex:1;min-width:0;max-width:100%;color:var(--ink);border:1px solid #b2b5a5;background:#fff;padding:8px 10px;border-radius:6px}
+ .status-filter{grid-template-columns:auto minmax(0,1fr);align-items:center;gap:10px;margin-bottom:8px;font-size:14px;font-weight:400}
+ .row{padding:13px 14px;gap:3px 8px}.reader{padding-top:16px}.sheet{padding:19px 16px}
+}
+@media(max-width:425px){.tabs{gap:9px}.tab{font-size:13px}.tab-count{font-size:10px;padding-inline:4px}.wrap{padding-inline:13px}.revision{font-size:11px}}
+@media(max-width:560px){.tabs{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}.tab{justify-content:flex-start;padding:8px 1px}}
+@media(max-width:350px){.tabs{gap:8px}.tab-count{display:none}.revision{font-size:10px}}
+@media print{body{background:white}.mast,.hero,.back,.layout,.skip{display:none!important}.reader{display:block!important;max-width:none;padding:0}.sheet{border:0;box-shadow:none}}
+</style>
+</head>
+<body>
+<a class="skip" href="#resultsHeading" id="skip">Перейти к содержанию</a>
+<header class="mast"><div class="wrap mast-inner"><a href="#mode=articles" class="brand" id="brand"><span class="brandmark" aria-hidden="true"><i></i><i></i><i></i></span>1С TechExpert</a><span id="revision" class="revision"></span></div></header>
+<div id="browse">
+  <section class="hero"><div class="wrap hero-inner">
+    <h1>Библиотека эксперта 1С</h1>
+    <div class="search-field"><label for="search" class="sr-only">Поиск по библиотеке</label><input type="search" id="search" autocomplete="off" placeholder="Симптом, текст ошибки или код исправления"><button type="button" class="clear" id="clear" aria-label="Очистить поиск" hidden>×</button></div>
+    <nav class="tabs" aria-label="Разделы библиотеки"><button class="tab" data-mode="articles" aria-pressed="true">Статьи <span class="tab-count"></span></button><button class="tab" data-mode="materials" aria-pressed="false">Первоисточники <span class="tab-count"></span></button><button class="tab" data-mode="measurements" aria-pressed="false">Замеры ЦКТП <span class="tab-count"></span></button><button class="tab" data-mode="issues" aria-pressed="false">Исправления <span class="tab-count"></span></button></nav>
+  </div></section>
+  <main class="wrap layout">
+    <aside aria-label="Фильтр списка"><label class="status-filter" id="statusFilter" hidden><span id="statusLabel">Отбор источников</span><select id="statusSelect"></select></label><p class="filter-heading" id="filterHeading">Темы</p><div id="filters" class="filters"></div><label class="filter-mobile"><span id="filterLabel">Тема</span><select id="filterSelect"></select></label></aside>
+    <section aria-labelledby="resultsHeading"><div class="list-head"><h2 id="resultsHeading" tabindex="-1"></h2><span id="count" class="list-count" role="status"></span></div>
+      <p class="basis-note" id="basisNote" hidden></p><p class="basis-note measurement-guide" id="measurementGuide" hidden>Выберите операцию, чтобы увидеть условия и строку исходного отчёта. <a href="knowledge-measurements.md">Все таблицы и методика отбора</a>.</p><ol class="list" id="results"></ol>
+      <div class="empty" id="empty" hidden><strong>Совпадений нет</strong><p id="emptyHint"></p><button class="reset" id="reset">Сбросить фильтры</button></div>
+      <button class="more" id="more" hidden></button>
+    </section>
+  </main>
+</div>
+<main id="reader" class="wrap reader" hidden><button class="back" id="back">← К списку</button><article class="sheet" id="sheet"></article></main>
+<noscript><div class="wrap">Для поиска и чтения внутри этой страницы включите JavaScript. Полный список также доступен в <a href="../knowledge/README.md">оглавлении Markdown</a>.</div></noscript>
+<script id="library" type="application/json">__EMBEDDED_KNOWLEDGE_JSON__</script>
+<script>
+"use strict";
+const data = JSON.parse(document.getElementById("library").textContent);
+const labels = { articles: "Все статьи", materials: "Все первоисточники", measurements: "Замеры ЦКТП", issues: "Все исправления" };
+const scales = { apdex:"APDEX", duration:"Средняя длительность, секунды", conflicts:"Ошибки за период, количество", verbal:"Словесная оценка" };
+const types = {method:"Методика",playbook:"Порядок проверки",case:"Разбор",tj_event:"Событие ТЖ",hypothesis:"Гипотеза"};
+const statuses = {draft:"Черновик",reviewed:"Редакторская проверка",validated_in_lab:"Проверено на стенде"};
+const PAGE = 30;
+const state = {mode:"articles", topic:"", status:"", query:"", limit:PAGE, card:""};
+const $ = id => document.getElementById(id);
+const articleById = new Map(data.articles.map(article => [article.id, article]));
+const number = value => value.toLocaleString("ru-RU");
+const normalize = value => String(value ?? "").normalize("NFKC").toLocaleLowerCase("ru").replace(/ё/g, "е");
+const preview = text => text.length > 175 ? text.slice(0,172).replace(/\s+\S*$/, "") + "…" : text;
+const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+function plainHtml(html) {
+    const element = document.createElement("template");
+    element.innerHTML = html;
+    return element.content.textContent;
+}
+function publicLink(url, label) {
+    if (!/^https?:\/\//i.test(url || "")) return esc(label);
+    return '<a href="' + esc(url) + '" target="_blank" rel="noreferrer">' + esc(label) + '</a>';
+}
+function makeSearchRow(item, mode) {
+    const topic = mode === "issues" ? item.product || "Исправления 1С" : item.topic || "Общие вопросы";
+    const body = mode === "articles" ? plainHtml(item.html) : "";
+    const ident = normalize(item.code || item.id || "");
+    const title = normalize(item.title);
+    const preferred = normalize([ident, item.title, item.signs?.join(" "), item.version, item.archive_version, topic].filter(Boolean).join(" "));
+    const full = normalize([preferred,body,item.why,item.applies,item.basis,item.steps?.join(" "),item.status,
+        ...(item.sources || []).map(id => data.sources[id]?.version)].filter(Boolean).join(" "));
+    return {item, mode, topic, ident, title, preferred, full, sample:preview(body.trim())};
+}
+function measurementRows() {
+    const found=[];
+    for (const project of data.projects) {
+        const topic=project.code+(project.title.toUpperCase()===project.code ? "" : " · "+project.title);
+        for (const table of project.tables) {
+            const status=scales[table.kind];
+            for (const [index,cells] of table.rows.entries()) {
+                const title=String(cells[1]);
+                const row=makeSearchRow({title,topic,status,why:[...table.columns,...cells,...(table.periods||[])].join(" ")}, "measurements");
+                found.push({...row,project,table,cells,series:table.series?.[index]});
+            }
+        }
+    }
+    return found;
+}
+const all = {articles:data.articles.map(x=>makeSearchRow(x,"articles")),
+             materials:data.materials.map(x=>makeSearchRow(x,"materials")),
+             issues:data.issues.map(x=>makeSearchRow(x,"issues")), measurements:measurementRows()};
+const materialRank = {"Источник карточки":0,"Изучен":1,"В оглавлении":2};
+all.materials.sort((left,right) => (materialRank[left.item.status] ?? 3) - (materialRank[right.item.status] ?? 3));
+let matches = {};
+let savedScroll = 0;
+let previousListHash = "";
+let preferredMode = "articles";
+function params() {
+    const p = new URLSearchParams();
+    p.set("mode", state.mode);
+    if (state.query) p.set("q", state.query);
+    if (state.topic) p.set("topic", state.topic);
+    if (state.status) p.set("status", state.status);
+    if (state.limit > PAGE) p.set("limit", state.limit);
+    if (state.card) p.set("card", state.card);
+    return "#" + p.toString();
+}
+function save(replace=false) {
+    const hash = params();
+    if (location.hash !== hash) {
+        if (replace) history.replaceState(null,"",hash);
+        else history.pushState(null,"",hash);
+    }
+}
+function updateFromLocation() {
+    const p = new URLSearchParams(location.hash.slice(1));
+    const mode = p.get("mode");
+    state.mode = Object.hasOwn(labels,mode) ? mode : "articles";
+    preferredMode = state.mode;
+    state.query = p.get("q") || "";
+    state.topic = p.get("topic") || "";
+    state.status = ["materials","measurements"].includes(state.mode) ? p.get("status") || "" : "";
+    state.limit = Math.max(PAGE, Math.min(Number(p.get("limit")) || PAGE, all[state.mode].length));
+    state.card = articleById.has(p.get("card")) ? p.get("card") : "";
+    $("search").value = state.query;
+    if (state.card) showCard();
+    else showList();
+}
+function score(row, query, tokens) {
+    if (!query) return 1;
+    if (!tokens.every(token => row.full.includes(token))) return 0;
+    if (row.ident === query) return 10000;
+    return 1 + (row.title.includes(query) ? 80 : 0) + (row.preferred.includes(query) ? 35 : 0)
+        + tokens.reduce((total, token) => total + (row.preferred.includes(token) ? 4 : 0), 0);
+}
+function findRows(mode, query, tokens) {
+    if (!query) return all[mode];
+    return all[mode].map(row => ({row,score:score(row,query,tokens)})).filter(x => x.score)
+        .sort((a,b) => b.score-a.score).map(hit => hit.row);
+}
+function setTopic(topic) {
+    state.topic = topic; state.limit = PAGE; save(); renderFilters(); renderResults();
+}
+function statusRows() {
+    return state.status ? matches[state.mode].filter(row => row.item.status===state.status) : matches[state.mode];
+}
+function renderFilters() {
+    const measured=state.mode==="measurements";
+    $("statusFilter").hidden=state.mode!=="materials" && !measured;
+    if (!$("statusFilter").hidden) {
+        $("statusLabel").textContent=measured?"Шкала измерения":"Отбор источников";
+        const base=matches[state.mode];
+        const states=new Map();
+        for (const row of base) states.set(row.item.status,(states.get(row.item.status)||0)+1);
+        const options=[new Option((measured?"Все шкалы":"Все материалы")+" · "+number(base.length),"")];
+        const groups=measured?Object.values(scales):Object.keys(materialRank);
+        for (const label of new Set([...groups,...states.keys(),state.status])) {
+            if (label) options.push(new Option(label+" · "+number(states.get(label)||0),label));
+        }
+        $("statusSelect").replaceChildren(...options);$("statusSelect").value=state.status;
+    }
+    const filtered=statusRows();
+    const counts = new Map();
+    for (const row of filtered) counts.set(row.topic,(counts.get(row.topic)||0)+1);
+    if (state.topic && !counts.has(state.topic)) counts.set(state.topic,0);
+    const options = [["",state.mode === "issues" ? "Все продукты" : measured ? "Все проекты" : "Все темы",filtered.length]];
+    const topics = Array.from(counts.keys()).sort((a,b) => a.localeCompare(b,"ru"));
+    for (const topic of topics) options.push([topic,topic,counts.get(topic)]);
+    $("filterHeading").textContent = state.mode === "issues" ? "Продукты" : measured ? "Проекты" : "Темы";
+    $("filterLabel").textContent = state.mode === "issues" ? "Продукт" : measured ? "Проект" : "Тема";
+    $("filters").innerHTML = options.map(([value,title,count]) =>
+        '<button class="filter" data-topic="'+esc(value)+'" aria-pressed="'+(value===state.topic)+'"><span>'+esc(title)+'</span><span class="filter-number">'+number(count)+'</span></button>').join("");
+    $("filterSelect").replaceChildren(...options.map(([value,title,count]) => new Option(title + " · " + number(count), value)));
+    $("filterSelect").value = state.topic;
+}
+function renderRow(row) {
+    const {item,mode,topic} = row;
+    if (mode==="measurements") return renderMeasurement(row);
+    const internal = mode === "articles";
+    const href = internal ? "#card="+encodeURIComponent(item.id) : item.url;
+    const attrs = internal ? ' data-card="'+esc(item.id)+'"' : ' target="_blank" rel="noreferrer"';
+    let meta, note;
+    if (internal) {
+        meta = [types[item.type] || "Статья", statuses[item.status] || item.status, topic].join(" · ");
+        note = item.signs.slice(0,3).join(" · ") || row.sample;
+    } else if (mode === "materials") {
+        meta = [item.status || "В оглавлении",new URL(item.url).hostname,item.version, item.link_state === "unavailable" ? "Ссылка была недоступна" : ""].filter(Boolean).join(" · ");
+        note = item.why || topic;
+    } else {
+        meta = [item.code,topic,item.version ? "Версия в записи "+item.version : ""].filter(Boolean).join(" · ");
+        note = item.archive_version ? "Бюллетень выпуска " + item.archive_version : "";
+    }
+    return '<li><a class="row" href="'+esc(href)+'"'+attrs+'><span class="row-meta">'+esc(meta)+'</span><span class="row-title">'+esc(item.title)+'</span>'
+        +(note ? '<span class="row-note">'+esc(note)+'</span>' : "")+'<span aria-hidden="true" class="row-arrow">'+(internal?"→":"↗")+'</span></a></li>';
+}
+function renderMeasurement({item,table,cells,project,series}) {
+    const cols=table.columns;
+    const display=table.kind==="apdex" ? ["Оценка","Слева","Справа","Δ"] :
+                  table.kind==="duration" ? ["Среднее, сек","Замеров"] :
+                  table.kind==="verbal" ? ["Начало","Окончание"] : cols.slice(2,4);
+    const short=display.filter(k=>cols.includes(k)).map(k=>{
+        const raw=cells[cols.indexOf(k)];
+        const digits=String(raw).replace(/\s/g,"");
+        const value=(table.kind==="conflicts" || k==="Замеров") && /^\d+$/.test(digits)
+            ? number(BigInt(digits)) : raw;
+        return k+" — "+value;
+    }).join(" · ");
+    const values=cols.slice(2).map((k,i)=>"<dt>"+esc(k)+"</dt><dd>"+esc(cells[i+2])+"</dd>").join("");
+    const coordinate="Таблица "+table.number+", строка "+cells[0];
+    let history="";
+    if (series && table.periods.length>2) {
+        const rows=table.periods.map((period,i)=>"<tr><td>"+(i+1)+"</td><th scope=\"row\">"+esc(period)
+            +"</th><td>"+(series[i]===null?"Нет значения":esc(series[i]))+"</td></tr>").join("");
+        history='<details class="series"><summary>APDEX по всем периодам · '+table.periods.length
+            +'</summary><table><thead><tr><th>№</th><th>Период отчёта</th><th>APDEX</th></tr></thead><tbody>'
+            +rows+'</tbody></table></details>';
+    }
+    const notes=[project.note,table.note].filter(Boolean);
+    if (table.periods?.length && !notes.some(x=>x.includes(table.periods[0]))) {
+        notes.push("Периоды слева направо — "+table.periods.join(" → ")+".");
+    }
+    return '<li><details class="measure"><summary class="row"><span class="row-meta">'+esc(item.status)+" · "+esc(project.code)
+        +'</span><span class="row-title">'+esc(item.title)+'</span><span class="row-note">'+esc(short)
+        +'</span><span class="row-arrow" aria-hidden="true">⌄</span></summary><div class="measure-body"><strong>'
+        +esc(item.topic)+'</strong><p>'+esc(coordinate)+'</p><dl>'+values+'</dl>'+history+notes.map(text=>"<p>"+esc(text)+"</p>").join("")
+        +publicLink(project.url,"Открыть исходный отчёт 1С")+'</div></details></li>';
+}
+function renderResults() {
+    const rows = statusRows().filter(row => !state.topic || state.topic===row.topic);
+    $("resultsHeading").textContent = state.topic || labels[state.mode];
+    $("measurementGuide").hidden = state.mode!=="measurements";
+    $("basisNote").hidden = state.mode==="articles" || state.mode==="measurements";
+    $("basisNote").textContent = state.mode==="materials" ? "«Источник карточки» подтверждает отдельное утверждение в статье. «Изучен» означает, что редактор прочитал материал. «В оглавлении» — ссылка из тематического указателя." : "Код ведёт к исходной записи производителя. Сверьте версию из записи и выпуск бюллетеня.";
+    $("count").textContent = "Найдено " + number(rows.length);
+    $("results").innerHTML = rows.slice(0,state.limit).map(renderRow).join("");
+    $("empty").hidden = rows.length > 0;
+    const other = Object.keys(labels).filter(mode => mode!==state.mode && matches[mode].length);
+    $("emptyHint").textContent = state.query && other.length ? "Попробуйте другой раздел выше или измените запрос." : "Попробуйте другой запрос или выберите все темы.";
+    $("more").hidden = rows.length <= state.limit;
+    $("more").textContent = "Показать ещё " + number(Math.min(PAGE,Math.max(0,rows.length-state.limit)));
+}
+function showList(routeSearch=false) {
+    document.title = "Библиотека эксперта 1С · TechExpert";
+    $("browse").hidden=false; $("reader").hidden=true;
+    const query=normalize(state.query).trim();
+    const tokens=query.split(/[\s,;:!?«»"()]+/).filter(Boolean);
+    for (const mode of Object.keys(labels)) matches[mode]=findRows(mode,query,tokens);
+    if (routeSearch) {
+        let mode = preferredMode;
+        if (query && matches.issues.some(row => row.ident===query)) mode="issues";
+        else if (query && !matches[mode].length) mode=Object.keys(labels).find(key => matches[key].length) || mode;
+        if (mode!==state.mode) {state.mode=mode;state.topic="";state.status="";}
+    }
+    document.querySelectorAll(".tab").forEach(button => {
+        button.setAttribute("aria-pressed",button.dataset.mode===state.mode);
+        button.querySelector(".tab-count").textContent = number(matches[button.dataset.mode].length);
+    });
+    $("clear").hidden = !state.query;
+    renderFilters(); renderResults();
+}
+function showCard() {
+    const item=articleById.get(state.card);
+    document.title=item.title+" · TechExpert";
+    const related=item.related.filter(id => articleById.has(id));
+    const status=statuses[item.status] || item.status;
+    let content='<div class="article-meta meta"><span>'+esc(item.topic)+'</span><span class="tag'+(item.status==="validated_in_lab"?" lab":"")+'">'+esc(status)+'</span>'
+        +(item.state==="under_review"?'<span class="tag">На пересмотре</span>':"")+'</div><h1 id="articleTitle" tabindex="-1">'+esc(item.title)+'</h1><div class="prose">'+item.html+'</div>';
+    content+='<details class="article-details"><summary>Применимость и основание</summary><p>'+esc(item.applies)+'</p><p>'+esc(item.basis)+'</p></details>';
+    if (item.sources.length || related.length) content+='<div class="appendix">';
+    if (item.sources.length) content+='<h2>Первоисточники</h2><ul>'+item.sources.map(id => data.sources[id]).filter(Boolean)
+        .map(s => '<li>'+publicLink(s.url,s.title || s.publisher || s.url)+'</li>').join("")+'</ul>';
+    if (related.length) content+='<h2>Связанные статьи</h2><ul>'+related.map(id => '<li><a data-card="'+esc(id)+'" href="#card='+encodeURIComponent(id)+'">'+esc(articleById.get(id).title)+'</a></li>').join("")+'</ul>';
+    if (item.sources.length || related.length) content+='</div>';
+    $("sheet").innerHTML=content;
+    $("browse").hidden=true; $("reader").hidden=false;
+    window.scrollTo(0,0); $("articleTitle").focus({preventScroll:true});
+}
+function reset() {
+    state.query=""; state.topic=""; state.status=""; state.limit=PAGE; $("search").value="";
+    save(); showList(); $("search").focus();
+}
+$("revision").textContent="Редакция "+data.revision;
+document.querySelector(".tabs").addEventListener("click", e => {
+    const button=e.target.closest("[data-mode]"); if (!button) return;
+    state.mode=button.dataset.mode; preferredMode=state.mode;state.topic="";state.status=""; state.limit=PAGE; save(); showList();
+});
+document.addEventListener("click", e => {
+    const anchor=e.target.closest("a[data-card]"); if (!anchor || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    if (!state.card) {savedScroll=window.scrollY;previousListHash=params();}
+    state.card=decodeURIComponent(anchor.dataset.card); save(); showCard();
+});
+$("filters").addEventListener("click",e => {const button=e.target.closest("[data-topic]");if(button)setTopic(button.dataset.topic);});
+$("filterSelect").addEventListener("change",e => setTopic(e.target.value));
+$("statusSelect").addEventListener("change",e => {state.status=e.target.value;setTopic("");});
+$("search").addEventListener("input",e => {state.query=e.target.value;state.limit=PAGE;showList(true);save(true);});
+$("clear").addEventListener("click",() => {state.query="";state.limit=PAGE;$("search").value="";save(true);showList();$("search").focus();});
+$("reset").addEventListener("click",reset);
+$("more").addEventListener("click",() => {
+    const firstNew=state.limit; state.limit+=PAGE; save(true); renderResults();
+    $("results").children[firstNew]?.querySelector("a")?.focus();
+});
+$("back").addEventListener("click",() => {
+    state.card="";save();showList();
+    if (params()===previousListHash) window.scrollTo(0,savedScroll);
+    $("resultsHeading").focus({preventScroll:true});
+});
+$("brand").addEventListener("click",e => {if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;e.preventDefault();state.card="";preferredMode=state.mode="articles";reset();});
+$("skip").addEventListener("click",e => {e.preventDefault();(state.card ? $("articleTitle") : $("resultsHeading")).focus();});
+window.addEventListener("popstate",updateFromLocation);
+updateFromLocation();
+</script>
+</body>
+</html>

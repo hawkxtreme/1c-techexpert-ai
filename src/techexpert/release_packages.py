@@ -8,7 +8,8 @@ from . import input_files, input_zip
 from .inputs import InputError, json_value
 from .operation_state import safe
 from .plugin_runtime import LAUNCH_ENV, LAUNCHER
-from .readiness import MANIFEST, canonical, parse_inventory
+from .knowledge import MAX_CARDS, MAX_INDEX_BYTES
+from .readiness import MANIFEST, MAX_NONCARD_MEMBERS, canonical, member_byte_limit, parse_inventory
 
 
 PLUGIN = '1c-techexpert-ai'
@@ -34,8 +35,20 @@ PROFILE_CATALOGUE_FORMAT = 'src/techexpert/assets/profile-catalogue-format.json'
 OBSERVATION_RUN_FORMAT = 'src/techexpert/assets/observation-run-format.json'
 PROFILE_SOURCE_TYPES_FORMAT = 'src/techexpert/assets/profile-source-types-format.json'
 MIB = 1024**2
-ARCHIVE_LIMIT = 16*MIB
-LIMITS = dict(max_depth=12, max_files=512, max_file_bytes=MIB, max_total_bytes=16*MIB)
+ARCHIVE_LIMIT = 32*MIB
+LIMITS = dict(max_depth=12, max_files=MAX_NONCARD_MEMBERS+MAX_CARDS+128, max_file_bytes=MIB, max_total_bytes=32*MIB)
+KNOWLEDGE_DOCUMENTS = {
+    'docs/knowledge-library.html': 8*MIB,
+    'docs/knowledge-reading.json': 4*MIB,
+    'docs/knowledge-reading.md': 2*MIB,
+    'docs/knowledge-defects.md': 2*MIB,
+    'docs/knowledge-coverage.md': MIB,
+    'docs/knowledge-tj-events.md': MIB,
+    'docs/knowledge-incident-reading.md': MIB,
+    'docs/knowledge-review-v3.md': MIB,
+    'docs/knowledge-measurements.md': MIB,
+    'docs/knowledge-measurements.json': MIB,
+}
 _VERSION = re.compile(r'(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}')
 _RUNTIME_VERSION = re.compile(r"""^__version__\s*=\s*(['"])([^'"\r\n]+)\1[ \t]*$""",re.MULTILINE)
 _ROOT_MEMBERS = {'README.md', 'AGENTS.md', 'techexpert.py', '.codex-plugin/plugin.json',
@@ -71,12 +84,16 @@ def version_number(value):
 
 
 def _allowed(name, listed):
-    if name in _ROOT_MEMBERS or name in (MANIFEST, 'scripts/mcp_sc01_smoke.py'):
+    if name in _ROOT_MEMBERS or name in KNOWLEDGE_DOCUMENTS or name in (MANIFEST, 'scripts/mcp_sc01_smoke.py'):
         return True
     if name not in listed and not name.startswith(_EXTRAS):
         return False
     suffix = Path(name).suffix
     return any(name.startswith(folder) and suffix in suffixes for folder, suffixes in _FILES.items())
+
+
+def package_member_byte_limit(name):
+    return KNOWLEDGE_DOCUMENTS.get(name, member_byte_limit(name))
 
 
 def _additional_schemas(contents, listed, filename, field):
@@ -96,9 +113,12 @@ def _additional_schemas(contents, listed, filename, field):
 def read_package(path):
     path = safe(path)
     data, identity = input_files.read(path, ARCHIVE_LIMIT, keep=True)
-    catalogue = input_zip.catalogue(BytesIO(data), LIMITS, max_entries=LIMITS['max_files'])
+    zip_limits = dict(LIMITS, max_file_bytes=max(MAX_INDEX_BYTES, *KNOWLEDGE_DOCUMENTS.values()))
+    catalogue = input_zip.catalogue(BytesIO(data), zip_limits, max_entries=LIMITS['max_files'])
     members = [(item['relative_path'], item['bytes']) for item in catalogue]
-    contents = dict(input_zip.members(data, LIMITS, members))
+    if any(size > package_member_byte_limit(name) for name,size in members):
+        raise InputError('ZIP member size limit for package member')
+    contents = dict(input_zip.members(data, zip_limits, members))
     if MANIFEST not in contents:
         raise InputError('product bundle manifest is missing')
     inventory = parse_inventory(contents[MANIFEST], expected_version=None)
@@ -172,14 +192,14 @@ def installed_inventory(root):
         if not _allowed(name, inventory['members']):
             raise InputError('unsupported installed inventory member')
         try:
-            current, _ = input_files.read(root/name,min(MIB,remaining),keep=True)
+            current, _ = input_files.read(root/name,min(package_member_byte_limit(name),remaining),keep=True)
             remaining -= len(current)
             observed[name] = _digest(canonical(current))
         except FileNotFoundError:
             observed[name] = None
         if observed[name]!=expected:
             changed.append(name)
-    book,_ = input_files.read(root/'knowledge/index.json',MIB,keep=True)
+    book,_ = input_files.read(root/'knowledge/index.json',MAX_INDEX_BYTES,keep=True)
     return dict(version=inventory['product_version'], knowledge_revision=_json(book).get('revision'),
         inventory=inventory, hashes={}, observed=observed, local_changes=sorted(changed), inventory_sha256=identity['sha256'])
 

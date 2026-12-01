@@ -517,7 +517,9 @@ class InitHandler(BaseHTTPRequestHandler):
                 context = setup_context(self.server.state_dir, self.server.investigation_id)
                 if context is None:
                     raise ValueError('Выбранное расследование недоступно.')
-                self._json(200, observation_settings.view(self.server.state_dir, context))
+                from . import portal_observation
+
+                self._json(200, portal_observation.settings(self.server.state_dir, context))
             else:
                 self._error(404, 'Неизвестное действие помощника.')
         except ValueError as error:
@@ -528,8 +530,8 @@ class InitHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._guard(write=True, api=True):
             return
-        if self.path not in ('/api/profile', '/api/profile-catalogue', '/api/catalogue-editor', '/api/first-starter', '/api/starter','/api/ras','/api/check','/api/file-check','/api/context','/api/demo','/api/profile-editor','/api/profile-compose','/api/profile-draft','/api/source-check','/api/storage','/api/observation-settings',
-                             '/api/observation-timeline','/api/knowledge/search','/api/knowledge/card'):
+        if self.path not in ('/api/profile', '/api/profile-catalogue', '/api/catalogue-editor', '/api/first-starter', '/api/starter','/api/ras','/api/check','/api/file-check','/api/context','/api/demo','/api/profile-editor','/api/profile-compose','/api/profile-draft','/api/source-check','/api/source-export-plan','/api/storage','/api/observation-settings',
+                             '/api/observation-start','/api/observation-timeline','/api/knowledge/search','/api/knowledge/card'):
             self._error(404, 'Неизвестное действие помощника.')
             return
         data = self._read_json()
@@ -600,6 +602,13 @@ class InitHandler(BaseHTTPRequestHandler):
                 result = portal_library.bundled_search(data)
             elif self.path == '/api/knowledge/card':
                 result = portal_library.bundled_card(data)
+            elif self.path == '/api/observation-start':
+                from . import portal_observation
+
+                identifier = self.server.investigation_id
+                if not identifier or set(data) != {'plan_sha256'}:
+                    raise ValueError('Откройте согласованный план этого расследования.')
+                result = portal_observation.start(self.server.state_dir, identifier, data['plan_sha256'])
             elif self.path == '/api/observation-timeline':
                 from . import observation_runner, observation_timeline
 
@@ -624,6 +633,36 @@ class InitHandler(BaseHTTPRequestHandler):
                         expected_revision=data['expected_investigation_revision'], expected_profile=expected)
                     self.server.configuration_result = (saved['profile_snapshot']['revision'], saved['revision'])
                 result = observation_settings.view(self.server.state_dir, saved)
+            elif self.path == '/api/source-export-plan':
+                from . import discovery, profile_catalogue, source_export
+                from .profile_resources import effective_profile
+
+                required = {'base_id', 'output_directory', 'database_closed', 'expected_investigation_revision', 'reference', 'platform_executable'}
+                if set(data) != required or type(data['base_id']) is not str:
+                    raise ValueError('Укажите выбранную базу, отдельную папку и состояние базы.')
+                expected = self._expected_profile_revision()
+                if expected is None:
+                    return
+                with self.server.profile_lock:
+                    setup = self._checked_setup(expected, data['expected_investigation_revision'])
+                    reference = data['reference']
+                    profile = profile_catalogue.resolve(self.server.state_dir, reference) if reference else setup.saved
+                    if profile is None:
+                        raise ValueError('Сначала сохраните подключение.')
+                    base = next((base for base in effective_profile(profile)['bases'] if base['id'] == data['base_id']), None)
+                    if base is None or base['mode'] != 'file' or not base['connection']:
+                        raise ValueError('Подготовка поддерживается для сохранённой закрытой файловой базы.')
+                    address = base['connection']
+                    if re.match(r'^File\s*=', address, re.I):
+                        address = discovery.connection_parameters(address).get('file')
+                    if not address or not data['output_directory']:
+                        raise ValueError('Укажите расположение файловой базы и отдельную папку выгрузки.')
+                    prepared = source_export.prepare(self.server.state_dir, dict(
+                        schema_version=1, database_path=address, database_mode='file',
+                        platform_version=source_export.VERSION, configuration='main', database_closed=data['database_closed'],
+                        output_directory=data['output_directory'], platform_executable=data['platform_executable']))
+                result = dict(plan_id=prepared['plan_id'], plan_sha256=prepared['plan_sha256'],
+                              output_directory=prepared['output_directory'], execution_started=False)
             elif self.path == '/api/source-check':
                 expected = self._expected_profile_revision()
                 if expected is None:

@@ -11,7 +11,10 @@ from .inputs import InputError,read_snapshot,json_value
 from .knowledge_search import EVENT, MAX_EVENTS, SHA256, search
 from .storage import ROOT
 
-MAX_CARDS=256
+MAX_CARDS=512
+MAX_SOURCES=512
+MAX_INDEX_BYTES=4*1024*1024
+MAX_README_BYTES=256*1024
 MAX_TOTAL=8*1024*1024
 ID=re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z')
 ENVIRONMENT=('platform_version','database_mode','dbms_engine','dbms_version','bsp_version','configuration_version')
@@ -115,6 +118,19 @@ def source_basis(source):
 
 
 def validate_card_annotations(card):
+    if 'symptom_pairs' in card:
+        pairs = card['symptom_pairs']
+        if not isinstance(pairs, list) or len(pairs) > 8:
+            raise InputError('invalid knowledge symptom pairs')
+        for pair in pairs:
+            if not isinstance(pair, list) or len(pair) != 2:
+                raise InputError('knowledge symptom pair needs two clues')
+            for alternatives in pair:
+                if not isinstance(alternatives, list) or not 1 <= len(alternatives) <= 8:
+                    raise InputError('invalid knowledge clue alternatives')
+                for phrase in alternatives:
+                    if not any(char.isalnum() for char in _text(phrase, 96)):
+                        raise InputError('invalid knowledge clue phrase')
     event_card = card.get('type') == 'tj_event'
     if not event_card and 'event_types' not in card and 'claims' not in card:
         return
@@ -161,12 +177,12 @@ def load_library(root=None, *, expected_knowledge_digest=None):
         if stat.S_ISLNK(info.st_mode) or getattr(info,'st_file_attributes',0)&0x400:
             raise InputError('linked knowledge root or ancestor rejected')
     root=root.resolve()
-    metadata=read_snapshot(_member(root,'index.json'),1024*1024)
+    metadata=read_snapshot(_member(root,'index.json'),MAX_INDEX_BYTES)
     index=json_value(metadata.decode('utf-8'),reject_duplicates=True)
     if not isinstance(index,dict) or type(index.get('schema_version')) is not int or index['schema_version'] not in (1,2):raise InputError('unsupported knowledge index')
     _text(index.get('revision'),128)
     source_items=index.get('sources',[])
-    if not isinstance(source_items,list) or len(source_items)>256:raise InputError('invalid knowledge source count')
+    if not isinstance(source_items,list) or len(source_items)>MAX_SOURCES:raise InputError('invalid knowledge source count')
     sources={};cards=[];raw_members={'index.json':metadata};total=len(metadata)
     for item in source_items:
         if not isinstance(item,dict) or not isinstance(item.get('id'),str) or not ID.fullmatch(item['id']) or item['id'] in sources:raise InputError('duplicate or invalid knowledge source')
@@ -230,7 +246,7 @@ def load_library(root=None, *, expected_knowledge_digest=None):
         _text(conflict['summary'],2048);conflict_ids.add(conflict['id'])
     readme=root/'README.md'
     if readme.exists():
-        data=read_snapshot(_member(root,'README.md'),min(64*1024,MAX_TOTAL-total));raw_members['README.md']=data
+        data=read_snapshot(_member(root,'README.md'),min(MAX_README_BYTES,MAX_TOTAL-total));raw_members['README.md']=data
     legacy=hashlib.sha256()
     for name,data in sorted(raw_members.items()):legacy.update(('knowledge/'+name).encode());legacy.update(data)
     fingerprint=dict(index=index,cards=[dict(id=c['id'],content_sha256=c['content_sha256']) for c in cards])

@@ -5,7 +5,7 @@ from pathlib import Path
 from .inputs import InputError
 
 
-ACTIONS = ('preview', 'start', 'status', 'result', 'cancel', 'latest', 'settings', 'save_settings', 'handoff')
+ACTIONS = ('preview', 'prepare_portal', 'start', 'status', 'result', 'cancel', 'latest', 'settings', 'save_settings', 'handoff')
 
 
 def _settings_schema(cap):
@@ -60,7 +60,7 @@ def schema(cap):
 def normalize(value, cap):
     value = cap.validate(value, schema(cap))
     action = value['action']
-    fields = {'preview': {'request'}, 'start': {'request', 'expected_sha256'}, 'latest': {'investigation_id'},
+    fields = {'preview': {'request'}, 'prepare_portal': {'request'}, 'start': {'request', 'expected_sha256'}, 'latest': {'investigation_id'},
               'settings': {'investigation_id'}, 'save_settings': {'settings'}, 'handoff': {'handoff'}}
     if set(value) - {'action'} != fields.get(action, {'run_id'}):
         raise InputError('Use the exact arguments for the selected observation action.')
@@ -83,6 +83,10 @@ def execute(state, arguments):
         data = observation_settings.settings(state, arguments['investigation_id'])
     elif action == 'save_settings':
         data = observation_settings.save_request(state, arguments['settings'])
+    elif action == 'prepare_portal':
+        from .portal_observation import prepare
+
+        data = prepare(state, arguments['request'])
     elif action == 'preview':
         reviewed = plan.preview(state, arguments['request'])
         internal = reviewed['plan']

@@ -9,7 +9,7 @@ from urllib.parse import unquote
 
 from . import input_files, input_zip
 from .inputs import InputError
-from .knowledge import get_card, load_library, search
+from .knowledge import canonical, get_card, load_library, search
 
 
 PAGES = ('index.html', 'all-search.html', 'archives.html', 'registries.html')
@@ -44,7 +44,7 @@ def _visible(name):
 
 def bundled_summary():
     library = load_library()
-    return dict(mode='bundled', revision=library['revision'], cards=len(library['cards']))
+    return dict(mode='bundled', revision=library['revision'], cards=len(library['cards']), digest=library['digest'])
 
 
 def bundled_search(data):
@@ -81,7 +81,7 @@ class Library:
             if self.snapshot is None:
                 self.snapshot = self._load()
             _, identity, _ = self.snapshot
-        return dict(mode='archive', url=self.prefix + 'index.html', sha256=identity['sha256'])
+        return dict(bundled_summary(), mode='archive', url=self.prefix + 'index.html', sha256=identity['sha256'])
 
     def _load(self):
         if self.path.suffix.lower() != '.zip':
@@ -91,6 +91,13 @@ class Library:
         allowed = {row['relative_path']: row['bytes'] for row in members if _visible(row['relative_path'])}
         if not set(PAGES) <= allowed.keys():
             raise InputError('В ZIP отсутствуют страницы библиотеки TechExpert.')
+        index_name = 'plugin/knowledge/index.json'
+        if index_name not in allowed:
+            raise InputError('В ZIP отсутствует индекс базы знаний.')
+        (_, archive_index), = input_zip.members(data, LIMITS, [(index_name, allowed[index_name])])
+        from .storage import ROOT
+        if canonical(archive_index) != canonical((ROOT / 'knowledge/index.json').read_bytes()):
+            raise InputError('Редакция ZIP отличается от редакции плагина. Используйте библиотеку из этого комплекта.')
         return data, identity, allowed
 
     def page(self, route):

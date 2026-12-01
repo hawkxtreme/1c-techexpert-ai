@@ -8,12 +8,15 @@ from . import __version__, operation_state as fs
 from .inputs import InputError,json_value,read_snapshot,load_manifest
 from .storage import ROOT,investigate,load_case,write_json,read_evidence
 from .profiles import load_profile
-from .knowledge import load_library,search
+from .knowledge import MAX_CARDS,MAX_INDEX_BYTES,load_library,search
 from .incident_templates import catalogue as templates
 from .source_help import catalogue as source_help
 from .analysis import analyze_events
 
 MANIFEST='src/techexpert/assets/bundle-manifest.json'
+MAX_NONCARD_MEMBERS = 256
+MAX_INVENTORY_BYTES = 16*1024*1024
+DEFAULT_MEMBER_BYTES = 1024*1024
 ENTRY='skills/techexpert/SKILL.md'
 SKILLS=('techexpert','investigate','logcfg','rac','tech-log','event-log','onec-cluster','postgresql','sql-server',
     'onec-source','os-metrics','client-ui-performance','apdex-and-observation','verify-improvement',
@@ -25,6 +28,9 @@ REQUIRED=dict(runtime={'techexpert.py','.codex-plugin/plugin.json','plugin.json'
     catalogues={'src/techexpert/assets/incident-templates.json','src/techexpert/assets/source-help.json'},
     knowledge={'knowledge/index.json'},demo={'examples/sc01/case.json','examples/sc01/events.jsonl'})
 ERRORS=(OSError,ValueError,KeyError,TypeError,AttributeError,RecursionError)
+
+def member_byte_limit(name):
+    return MAX_INDEX_BYTES if name == 'knowledge/index.json' else DEFAULT_MEMBER_BYTES
 
 def canonical(data):return data.decode('utf-8').replace('\r\n','\n').encode('utf-8')
 
@@ -48,7 +54,8 @@ def parse_inventory(data,*,expected_version=__version__):
         or set(doc)!={'schema_version','product_version','normalization','components','members'}):
         raise InputError('incompatible bundle inventory')
     groups=doc['components'];members=doc['members']
-    if not isinstance(groups,dict) or set(groups)!=set(REQUIRED) or not isinstance(members,dict) or not 1<=len(members)<=256:
+    if (not isinstance(groups,dict) or set(groups)!=set(REQUIRED) or not isinstance(members,dict)
+            or not 1 <= len(members) <= MAX_NONCARD_MEMBERS + MAX_CARDS):
         raise InputError('incomplete bundle inventory')
     declared=[]
     for group,essential in REQUIRED.items():
@@ -57,6 +64,11 @@ def parse_inventory(data,*,expected_version=__version__):
             raise InputError('incomplete bundle component')
         declared.extend(names)
     if len(declared)!=len(set(declared)) or set(declared)!=set(members):raise InputError('ambiguous bundle inventory')
+    # Extra slots belong to Markdown card bodies. The index, README and all other members share the original limit.
+    card_bodies = sum(name.startswith('knowledge/') and name.endswith('.md') and name != 'knowledge/README.md'
+                      for name in groups['knowledge'])
+    if card_bodies > MAX_CARDS or len(members) - card_bodies > MAX_NONCARD_MEMBERS:
+        raise InputError('bundle inventory exceeds its member limits')
     # Validate ALL declared paths before reading any member; a rehashed manifest is not permission to read outside the bundle.
     for name,digest in members.items():
         if not isinstance(digest,str) or not re.fullmatch('[a-f0-9]{64}',digest):raise InputError('invalid bundle digest')
@@ -79,7 +91,7 @@ def _inventory(root):
         bad=[]
         for name in names:
             try:
-                data=read_snapshot(_member(root,name),min(1024*1024,8*1024*1024-total));total+=len(data)
+                data=read_snapshot(_member(root,name),min(member_byte_limit(name),MAX_INVENTORY_BYTES-total));total+=len(data)
                 if hashlib.sha256(canonical(data)).hexdigest()!=members[name]:raise InputError('bundle hash mismatch')
             except ERRORS:bad.append(name)
         good[group]=not bad
@@ -175,10 +187,10 @@ def check(state_dir,*,root=None,entrypoint_sha256=None,investigation_id=None):
     knowledge=dict(status='damaged',search_verified=False)
     if good['knowledge']:
         try:
-            index=json_value(read_snapshot(_member(root,'knowledge/index.json'),1024*1024).decode('utf-8'),reject_duplicates=True)
+            index=json_value(read_snapshot(_member(root,'knowledge/index.json'),MAX_INDEX_BYTES).decode('utf-8'),reject_duplicates=True)
             # The semantic validator/search may only open inventoried, already checked cards.
             cards=index.get('cards')
-            if not isinstance(cards,list) or not cards or len(cards)>256:raise InputError('invalid installed knowledge cards')
+            if not isinstance(cards,list) or not cards or len(cards)>MAX_CARDS:raise InputError('invalid installed knowledge cards')
             if any(not isinstance(card,dict) or (not (card.get('path') is None and card.get('lifecycle',{}).get('state')=='withdrawn')
                 and 'knowledge/'+str(card.get('path','')) not in inventory['components']['knowledge']) for card in cards):
                 raise InputError('uninventoried knowledge card')
