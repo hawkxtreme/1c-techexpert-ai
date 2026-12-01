@@ -1,6 +1,6 @@
 """Configuration and revision-bound saves for setup without a browser."""
 
-from . import investigations, operation_state as fs, profiles
+from . import investigations, operation_state as fs, profile_catalogue, profiles
 from .inputs import InputError
 from .investigation_retention import require_available, writer
 from .profile_resources import editor_context, prepare_editor_profile
@@ -11,7 +11,15 @@ _PLAN = {'schema_version', 'selection', 'scope', 'profile'}
 _LINK_ERRORS = (OSError, ValueError, KeyError, TypeError, RecursionError)
 
 
-def _selection(state, investigation_id):
+def _selection(state, investigation_id, connection_id=None):
+    if connection_id is not None:
+        if investigation_id is not None:
+            raise InputError('edit the named connection before binding it to an investigation')
+        catalogue, before = profile_catalogue.inspect(state, connection_id)
+        identity = dict(state_dir=str(state), investigation_id=None, investigation_revision=None,
+                        profile_revision=before['revision'] if before else 0,
+                        profile_sha256=fs.digest(before) if before else None, catalogue=catalogue)
+        return identity, None, before, 'catalogue_edit' if before else 'catalogue_new'
     current = profiles.load_profile(state)
     if investigation_id is None:
         context, before = None, current
@@ -21,6 +29,8 @@ def _selection(state, investigation_id):
         context = investigations.read_for_display(state, investigation_id)
         before = context['profile_snapshot']
         scope = 'investigation_and_current' if before == current else 'investigation_only'
+        if context.get('profile_connections'):
+            scope = 'named_connections'
     identity = dict(state_dir=str(state), investigation_id=investigation_id,
                     investigation_revision=context['revision'] if context else None,
                     profile_revision=before['revision'] if before else 0,
@@ -28,22 +38,32 @@ def _selection(state, investigation_id):
     return identity, context, before, scope
 
 
-def inspect(state, investigation_id=None):
-    selection, _, before, scope = _selection(fs.safe(state), investigation_id)
+def inspect(state, investigation_id=None, *, connection_id=None):
+    selection, _, before, scope = _selection(fs.safe(state), investigation_id, connection_id)
     return dict(selection=selection, scope=scope,
-                editor=editor_context(before) if before else None, connected=False)
+                editor=editor_context(before) if before and scope != 'named_connections' else None, connected=False)
 
 
 def _require_selection(state, expected):
-    actual, context, before, scope = _selection(state, expected['investigation_id'])
+    catalogue = expected.get('catalogue')
+    actual, context, before, scope = _selection(state, expected['investigation_id'],
+                                                catalogue['connection_id'] if catalogue else None)
     if actual != expected:
-        raise InputError('profile or investigation revision changed; reload the setup selection')
+        raise profiles.ProfileRevisionConflict('profile or investigation revision changed; reload the setup selection')
     return context, before, scope
 
 
 def _validate_selection(state, selection):
-    if type(selection) is not dict or set(selection) != _SELECTION:
+    if type(selection) is not dict or set(selection) not in (_SELECTION, _SELECTION | {'catalogue'}):
         raise InputError('use the exact selection returned by profile-setup inspect')
+    if 'catalogue' in selection:
+        catalogue = selection['catalogue']
+        if (type(catalogue) is not dict or set(catalogue) != {'space_id', 'catalogue_revision', 'connection_id'}
+                or not isinstance(catalogue['connection_id'], str)
+                or type(catalogue['catalogue_revision']) is not int or catalogue['catalogue_revision'] < 0
+                or (catalogue['space_id'] is not None and not isinstance(catalogue['space_id'], str))
+                or selection['investigation_id'] is not None or selection['investigation_revision'] is not None):
+            raise InputError('use the exact selection for a named connection')
     if selection['state_dir'] != str(state):
         raise InputError('the reviewed setup targets a different service state directory')
     identifier = selection['investigation_id']
@@ -55,6 +75,12 @@ def _validate_selection(state, selection):
         raise InputError('invalid selected investigation revision')
 
 
+def require_current_selection(state, selection):
+    state = fs.safe(state)
+    _validate_selection(state, selection)
+    _require_selection(state, selection)
+
+
 def preview(state, request):
     state = fs.safe(state)
     if type(request) is not dict or set(request) != {'selection', 'edit'}:
@@ -62,6 +88,8 @@ def preview(state, request):
     selection = request['selection']
     _validate_selection(state, selection)
     _, before, scope = _require_selection(state, selection)
+    if scope == 'named_connections':
+        raise InputError('edit each named connection in the catalogue and bind the saved revisions again')
     prepared = prepare_editor_profile(before, request['edit'])
     profile = prepared['profile']
     plan = dict(schema_version=1, selection=selection, scope=scope, profile=profile)
@@ -81,6 +109,8 @@ def _save_investigation(state, plan, selection):
     identifier = selection['investigation_id']
     with writer(state, identifier):
         context, before, scope = _require_selection(state, selection)
+        if scope == 'named_connections':
+            raise InputError('edit each named connection in the catalogue and bind the saved revisions again')
         if scope != plan['scope']:
             raise InputError('default environment changed; review the setup scope again')
         if context['revision'] >= 1000:
@@ -122,7 +152,8 @@ def _verify_plan(state, plan, expected_sha256):
     return selection
 
 
-def check(state, plan, *, expected_sha256, source_id, base_id=None, query=None, window=None):
+def check(state, plan, *, expected_sha256, source_id, base_id=None, query=None, window=None,
+          previous=None):
     """Observe one source from the reviewed preview without saving it."""
     from .setup_profile import check_source
 
@@ -132,13 +163,18 @@ def check(state, plan, *, expected_sha256, source_id, base_id=None, query=None, 
     if scope != plan['scope']:
         raise InputError('profile setup scope differs from the review')
     result = check_source(state, profiles.validate_profile(plan['profile']), source_id,
-                          base_id=base_id, query=query, window=window)
+                          base_id=base_id, query=query, window=window, previous=previous)
     return dict(result, source_id=source_id, base_id=base_id, saved=False)
 
 
 def apply(state, plan, *, expected_sha256):
     state = fs.safe(state)
     selection = _verify_plan(state, plan, expected_sha256)
+    if 'catalogue' in selection:
+        wanted = 'catalogue_new' if selection['catalogue']['connection_id'] == 'new' else 'catalogue_edit'
+        if plan['scope'] != wanted:
+            raise InputError('profile setup scope differs from the review')
+        return profile_catalogue.apply(state, plan['profile'], selection, expected_sha256)
     if selection['investigation_id'] is not None:
         return _save_investigation(state, plan, selection)
     _, _, scope = _require_selection(state, selection)

@@ -29,10 +29,10 @@ class SC01ExperimentReportTests(unittest.TestCase):
     def write_json(self, path, data):
         path.write_text(json.dumps(data), encoding='utf-8')
 
-    def results(self, *attempts):
+    def results(self, *attempts, cli_version='0.164.0'):
         self.write_json(self.receipts, dict(
             schema_version=1, schedule_sha256=hashlib.sha256(self.schedule.read_bytes()).hexdigest(),
-            codex_cli_version='0.164.0', attempts=list(attempts),
+            codex_cli_version=cli_version, attempts=list(attempts),
         ))
         return summarize(self.schedule, self.receipts)
 
@@ -92,6 +92,32 @@ class SC01ExperimentReportTests(unittest.TestCase):
         self.assertTrue(all(attempt['outcome'] == 'not_recorded' for attempt in report['attempts']))
         self.assertTrue(all(group['planned'] == 5 for group in report['groups']))
         self.assertIsNone(self.first_cli(report)['metrics']['total_tokens']['observed_total'])
+
+    def test_0_171_cli_receipts_preserve_known_usage_and_interrupted_attempt(self):
+        version = '0.171.0-alpha.13'
+        successful = self.trace('complete.jsonl', 'complete-thread', dict(
+            input_tokens=120, cached_input_tokens=20, cache_write_input_tokens=5,
+            output_tokens=30, reasoning_output_tokens=10,
+        ))
+        interrupted = self.trace('interrupted.jsonl', 'interrupted-thread')
+        report = self.results(
+            self.attempt(1, [successful], reviewed=False),
+            self.attempt(2, [interrupted], outcome='limit_exceeded', reviewed=False),
+            cli_version=version,
+        )
+        self.assertEqual(report['token_scope'], f'reported_cumulative_codex_cli_{version}_thread')
+        self.assertEqual(report['trace_formats'], ['codex_cli'])
+        usage = self.first_cli(report)['metrics']['total_tokens']
+        self.assertEqual((usage['observed'], usage['observed_total']), (1, 150))
+        limited, = [attempt for attempt in report['attempts'] if attempt['outcome'] == 'limit_exceeded']
+        self.assertIsNone(limited['usage']['total_tokens'])
+
+    def test_unverified_cli_version_or_trace_format_is_rejected(self):
+        with self.assertRaisesRegex(InputError, 'unsupported Codex CLI version'):
+            self.results(cli_version='0.171.0-alpha.99')
+        native = self.app_server_trace('native.jsonl', 'native-thread')
+        with self.assertRaisesRegex(InputError, 'unsupported Codex trace format'):
+            self.results(self.attempt(1, [native]), cli_version='0.171.0-alpha.13')
 
     def test_resume_counts_latest_cumulative_usage_and_includes_failed_attempt_cost(self):
         full = dict(input_tokens=300, cached_input_tokens=200, output_tokens=80, reasoning_output_tokens=30)

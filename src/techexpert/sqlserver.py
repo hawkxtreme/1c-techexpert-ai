@@ -14,7 +14,7 @@ from .sqlserver_queries import OPERATIONS, PERMISSION_FIELDS, PROFILES, normaliz
 
 MAX_WIRE=4*1024**2
 COMMAND_TIMEOUT = 13
-ROW_LIMITS={'capabilities':0,'requests':200,'waits':200,'locks':200,'query_store':100}
+ROW_LIMITS={'capabilities':0,'requests':200,'waits':200,'blockers':200,'locks':200,'query_store':100}
 
 
 class ClientUnavailable(InputError):

@@ -1,4 +1,5 @@
 """Cumulative I/O counters for one explicitly selected local process lifetime."""
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from hashlib import sha256
 import os
@@ -94,7 +95,27 @@ def _linux_status(target):
     return 'observed' if identity['lifetime']==target['lifetime'] else 'different_lifetime'
 
 
-def _linux_io(target):
+def _linux_cpu(descriptor, target, flags):
+    native = os.open('stat', flags, dir_fd=descriptor)
+    with os.fdopen(native, 'rb') as stream:
+        data = stream.read(4097)
+    if len(data)>4096 or b')' not in data:
+        return dict(status='unavailable')
+    fields = data[data.rfind(b')')+2:].split()
+    ticks = os.sysconf('SC_CLK_TCK')
+    if len(fields)<20 or ticks<=0 or fields[19].decode('ascii') != target['lifetime'].split(':')[-1]:
+        return dict(status='different_lifetime')
+    running, start_ticks = int(fields[11])+int(fields[12]), int(fields[19])
+    with Path('/proc/stat').open('rb') as source:
+        boot = re.search(rb'(?m)^btime ([0-9]{1,19})$', source.read(1024*1024))
+    if running<0 or start_ticks<0 or boot is None:
+        return dict(status='unavailable')
+    created = datetime.fromtimestamp(int(boot[1]), timezone.utc) + timedelta(microseconds=start_ticks*1000000//ticks)
+    return dict(status='observed',pid=target['pid'],lifetime=target['lifetime'],process_started_at=created.isoformat(),
+                start_basis='linux_boot_seconds_plus_process_ticks',total_cpu_ns=running*1000000000//ticks)
+
+
+def _linux_io(target, *, include_cpu=False):
     # Opening through the proc directory descriptor prevents PID reuse from
     # redirecting the subsequent open to the replacement process.
     flags = os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC
@@ -106,6 +127,12 @@ def _linux_io(target):
         fd = os.open('io',flags,dir_fd=descriptor)
         with os.fdopen(fd,'rb') as stream:
             raw = stream.read(4097)
+        cpu = None
+        if include_cpu:
+            try:
+                cpu = _linux_cpu(descriptor, target, flags)
+            except (ValueError, OverflowError, OSError, UnicodeError):
+                cpu = dict(status='unavailable')
         status = _linux_status(target)
     finally:
         os.close(descriptor)
@@ -120,7 +147,10 @@ def _linux_io(target):
                     or int(value)>LIMIT or len(raw)>4096):
                 return dict(status='unavailable')
             counts[name]=int(value)
-    return dict(status='observed',**counts) if set(counts)==set(COUNTERS) else dict(status='unavailable')
+    result = dict(status='observed',**counts) if set(counts)==set(COUNTERS) else dict(status='unavailable')
+    if cpu is not None:
+        result['cpu'] = cpu
+    return result
 
 
 def _sample(target, in_domain):
@@ -129,9 +159,9 @@ def _sample(target, in_domain):
             result = dict(status='out_of_scope')
         elif target['platform']=='windows':
             from .windows_native import process_io
-            result = process_io(target['pid'],target['lifetime'])
+            result = process_io(target['pid'],target['lifetime'],include_cpu=True)
         else:
-            result = _linux_io(target)
+            result = _linux_io(target,include_cpu=True)
     except ProcessLookupError:
         result = dict(status='not_running')
     except OSError as exc:

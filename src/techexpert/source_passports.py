@@ -253,7 +253,7 @@ def context(doc):
             inherited=[key for basis in item['basis'] for key in hypothesis_links.get(basis,[])]
             add(item['id'],'recommendation',item.get('source_links',[])+inherited)
     unresolved=sorted({key for item in dependencies for key in item['unresolved_source_links']})
-    return dict(schema_version=1,investigation_id=doc['investigation_id'],revision=doc['revision'],
+    result = dict(schema_version=1,investigation_id=doc['investigation_id'],revision=doc['revision'],
         profile_revision=doc['profile_snapshot'].get('revision') if doc.get('profile_snapshot') else None,
         status='legacy_unknown' if doc['schema_version']==1 else 'needs_clarification' if unresolved else 'recorded',
         bindings=deepcopy(doc.get('source_bindings',[])),links=deepcopy(list(links.values())),dependencies=dependencies,
@@ -262,6 +262,9 @@ def context(doc):
         limitations=['Dependencies are explicitly recorded by the harness; missing dependency declarations are unknown, not proof of independence.',
             'Reported configuration/user confirmation is distinct from verified retained observations; hashes do not certify causal truth.',
             'Unresolved unrelated links do not require a full infrastructure form or block independent source analysis.'])
+    if doc.get("profile_connections"):
+        result["named_connections"] = deepcopy(doc["profile_connections"]["members"])
+    return result
 
 
 def setup_states(doc):

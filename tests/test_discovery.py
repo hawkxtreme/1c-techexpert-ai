@@ -69,6 +69,19 @@ class StarterDiscoveryTests(unittest.TestCase):
             with self.subTest(connection=connection),self.assertRaises(InputError) as caught:self.write(connection=connection)
             self.assertNotIn('private-synthetic-secret',str(caught.exception))
 
+    def test_repeated_display_names_require_distinct_registration_ids(self):
+        first = '[Бухгалтерия]\nConnect=Srvr="test-1";Ref="acc";\nID=' + ENTRY + '\n'
+        second = '[Бухгалтерия]\nConnect=Srvr="test-2";Ref="acc";\n'
+        self.path.write_text(first + second, encoding='utf-8')
+        with self.assertRaisesRegex(InputError, 'ambiguous'):
+            self.api.inspect_starter(self.path)
+        self.path.write_text(first + second + 'ID=second-accounting\n', encoding='utf-8')
+        found = self.api.inspect_starter(self.path)
+        first, second = found['bases']
+        self.assertEqual(first['name'], second['name'])
+        self.assertNotEqual(first['id'], second['id'])
+        self.assertEqual(second['connection'], 'Srvr=test-2;Ref=acc')
+
     def test_legacy_entrypoint_remains_a_list_with_only_its_existing_fields(self):
         self.write()
         from src.techexpert.profiles import read_starter

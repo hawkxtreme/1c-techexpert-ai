@@ -4,6 +4,38 @@ from urllib.parse import urlsplit
 from .inputs import InputError,json_value,read_snapshot
 from .profiles import SOURCE_TYPES
 
+
+ACCESS_OPERATIONS = {
+    'tj': ('source.check', 'case.analyze', 'logcfg.prepare', 'logcfg.rollback_plan',
+           'remote.plan', 'remote.inspect', 'remote.capture', 'remote.parse'),
+    'jr': ('jr.import', 'jr.events', 'jr.record', 'remote.plan', 'remote.inspect',
+           'remote.capture', 'remote.parse'),
+    'source': ('source.snapshot', 'source.search', 'source.read'),
+    'sql': ('sqlserver.observe', 'postgresql.observe'),
+    'rac': ('rac.observe',),
+    'os': ('os.collect', 'os.import'),
+    'client': ('client.observe', 'client.import'),
+    'apdex': ('apdex.prepare', 'apdex.import'),
+}
+
+OPERATION_ACCESS = {
+    'logcfg.prepare': 'Чтение предоставленной копии XML или явное указание, что файла нет. Для применения проекта администратор проверяет права на конфигурацию и каталог ТЖ отдельно.',
+    'logcfg.rollback_plan': 'Чтение текущей копии XML и сохранённого проекта изменения. Вернуть файл может администратор после сверки его контрольной суммы.',
+    'remote.plan': 'Чтение явно выбранной привязки и указанного открытого материала доверия к узлу.',
+    'remote.inspect': 'Доступ SFTP к списку выбранного каталога и получение атрибутов его файлов.',
+    'remote.capture': 'Доступ SFTP на чтение только файлов, выбранных из зафиксированного перечня.',
+    'remote.parse': 'Чтение сохранённого локального снимка и его проверенных вложений.',
+    'jr.events': 'Чтение сохранённого локального снимка ЖР.',
+    'jr.record': 'Чтение зафиксированной записи из сохранённого локального снимка ЖР.',
+    'source.search': 'Чтение зафиксированного локального снимка исходников.',
+    'source.read': 'Чтение выбранного файла и диапазона строк в зафиксированном снимке.',
+    'sqlserver.observe': 'Доступ на подключение к выбранной БД. Видимость чужих сеансов и Query Store проверяется отдельно для версии SQL Server и выбранной операции.',
+    'postgresql.observe': 'Доступ на подключение к выбранной БД. Видимость чужих запросов и pg_stat_statements проверяется отдельно в выбранном профиле.',
+    'rac.observe': 'Доступ к RAS для выбранной команды. Для свойств ИБ дополнительно нужна разрешённая учётная запись администратора ИБ.',
+    'os.import': 'Чтение выбранного файла метрик, в том числе одобренного вложения.',
+    'client.import': 'Чтение экспортированного файла клиентского замера.',
+}
+
 def catalogue(*,root=None):
     path=Path(root)/'src/techexpert/assets/source-help.json' if root is not None else Path(__file__).parent/'assets/source-help.json'
     result=json_value(read_snapshot(path,128*1024).decode('utf-8'),reject_duplicates=True)
@@ -25,7 +57,42 @@ def catalogue(*,root=None):
             if url.scheme!='https' or not url.hostname or url.username or url.password:raise InputError('invalid source-help reference')
     return result
 
-def source_help(kind):
-    result=catalogue()
-    if kind not in result['sources']:raise InputError('unknown source help type')
-    return dict(schema_version=1,revision=result['revision'],type=kind,**result['sources'][kind])
+def source_help(kind, *, operations=()):
+    from .capabilities import ROUTES
+
+    result = catalogue()
+    if kind not in result['sources']:
+        raise InputError('unknown source help type')
+    item = result['sources'][kind]
+    available = ACCESS_OPERATIONS[kind]
+    if any(name not in available for name in operations):
+        raise InputError('unsupported operation for this source type. Available: ' + ', '.join(available))
+    selected = dict.fromkeys(operations or available)
+    access = []
+    for name in selected:
+        route = ROUTES[name]
+        row = dict(
+            operation=name,
+            required_access=OPERATION_ACCESS.get(name, item['rights']),
+            required_inputs=list(route['required_sources']),
+            impact=route['impact'],
+            managed_timeout_seconds=route['timeout_seconds'],
+            max_result_bytes=route['max_result_bytes'],
+        )
+        options = route['input_schema']['properties']
+        compatibility = {
+            field: list(options[field]['enum'])
+            for field in ('platform_version', 'profile', 'transport', 'format')
+            if 'enum' in options.get(field, {})
+        }
+        if name == 'sqlserver.observe':
+            from .sqlserver_queries import PROFILES
+
+            compatibility['adapter_profiles'] = list(PROFILES.values())
+        if compatibility:
+            row['compatibility'] = compatibility
+        if 'enum' in options.get('query', {}):
+            row['queries'] = list(options['query']['enum'])
+        access.append(row)
+    header = dict(schema_version=1, revision=result['revision'], type=kind, access_operations=access)
+    return header if operations else dict(item, **header)

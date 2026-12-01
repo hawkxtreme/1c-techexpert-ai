@@ -196,7 +196,11 @@ def collect(duration_seconds=300,interval_seconds=1,*,node=None,role='onec',max_
                 row=dict(elapsed_seconds=elapsed,metrics=linux_metrics(previous,current),raw=current)
                 previous=current
             if process_sample is not None:
-                row['process_io']=process_sample()
+                counters = process_sample()
+                cpu = counters.pop('cpu', None)
+                row['process_io'] = counters
+                if cpu is not None:
+                    row['process_cpu'] = dict(cpu, at=counters['at'])
             row['timestamp']=datetime.now(timezone.utc).isoformat()
             # ASCII wire JSON also survives legacy Windows PowerShell encodings.
             size=len(json.dumps(row,ensure_ascii=True,allow_nan=False).encode('ascii'))+2

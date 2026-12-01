@@ -82,6 +82,7 @@ class TerminalSetup:
         self.stdin = stdin
         self.output = output
         self.checks = {}
+        self.check_results = {}
 
     def say(self, text=''):
         print(text, file=self.output, flush=True)
@@ -217,6 +218,7 @@ class TerminalSetup:
         elif action == 'merge':
             self.merge_bases()
         self.checks.clear()
+        self.check_results.clear()
 
     def ras_properties(self, *, properties_via='ras'):
         known = {row['base_id'] for row in scoped_ras(self.setup.draft) if row['cluster'] and row['infobase']}
@@ -369,6 +371,7 @@ class TerminalSetup:
             binding = ras_connection(self.setup.draft, source['path'], settings) if kind == 'rac' else None
             self.setup.put_source(source, connection_bindings={source['id']: binding} if binding else None)
         self.checks.clear()
+        self.check_results.clear()
 
     def ras_defaults(self, base_ids):
         connections = {row['base_id']: row['connection'] for row in scoped_ras(self.setup.draft)}
@@ -476,6 +479,7 @@ class TerminalSetup:
         elif action == 'remove':
             self.setup.remove_source(source['id'])
             self.checks = {key: value for key, value in self.checks.items() if key[0] != source['id']}
+            self.check_results = {key: value for key, value in self.check_results.items() if key[0] != source['id']}
         else:
             base_id = None
             if source['type'] == 'sql':
@@ -495,8 +499,12 @@ class TerminalSetup:
                     window = dict(start=self.ask('Начало периода в ISO 8601 с часовым поясом', required=True),
                                   end=self.ask('Конец периода в ISO 8601 с часовым поясом', required=True))
             self.say('Проверяю выбранный источник…')
+            key = (source['id'], base_id, query or 'capabilities')
             result = check_source(self.setup.state, self.setup.draft, source['id'], base_id=base_id,
-                                  query=query, window=window)
+                                  query=query, window=window, previous=self.check_results.get(key))
+            self.check_results[key] = result
+            for message in result.get('comparison', {}).get('messages', ()):
+                self.say(message)
             reason = result.get('reason')
             status = CHECK_REASONS.get(reason) or CHECK_STATUS.get(result['status'], result['status'])
             self.checks[source['id'], base_id] = f'{probe_label} · {status}' if probe_label else status
@@ -590,6 +598,29 @@ class TerminalSetup:
                 return None
         return self.setup.save()
 
+    def first_starter(self):
+        self.say('Читаю стандартный список баз 1С…')
+        found = discovery.inspect_default_starter()
+        if found['status'] != 'available':
+            self.say(found['message'] + ' Ручное добавление доступно в настройке ИБ.')
+            return None
+        self.say('С какой базой работаем? Выберите номер для сохранения в чат или 0 для ручной настройки.')
+        try:
+            chosen = self.choose(found['bases'], _base_name)
+            if not chosen:
+                return None
+            result = self.setup.select_first_base(found, chosen[0]['id'])
+        except Back:
+            return None
+        except (InputError, OSError) as error:
+            self.say(str(error))
+            return None
+        if result['status'] == 'saved':
+            self.say(f"База «{chosen[0]['name']}» сохранена. Продолжите в исходном чате.")
+        else:
+            self.say('Прочитайте статус сохранённой ревизии в текущем чате перед повтором.')
+        return result
+
     def run(self):
         actions = {
             '1': self.attach,
@@ -676,6 +707,9 @@ def run_setup(state, *, investigation_id=None, resume_id=None, entrypoint_sha256
     setup = setup if setup is not None else SetupProfile(state, investigation_id)
     terminal = TerminalSetup(setup, stdin, output)
     try:
+        if resume_id is None and setup.saved is None:
+            if result := terminal.first_starter():
+                return result
         return terminal.run()
     except EOFError:
         return setup.result('closed', unsaved_changes=setup.changed)

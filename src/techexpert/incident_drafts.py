@@ -420,13 +420,20 @@ def _persist(folder,revision,title,body,report,excerpts,redactions,source):
     write_json(revision_root/'receipt.json',dict(schema_version=1,preview_sha256=digest,source_sha256=_hash(source_data),html_sha256=_hash(rendered)))
     return dict(revision=revision,preview_sha256=digest)
 
-def _load(state_dir,draft_id):
+def _load(state_dir,draft_id,*,draft_revision=None):
     folder=draft_folder(state_dir,draft_id)
-    head=json_value(read_snapshot(folder/'head.json',8192).decode(),reject_duplicates=True);number=head.get('revision')
-    if type(number) is not int or not 1<=number<=1000:raise InputError('invalid draft revision')
-    revision=folder/'revisions'/str(number).zfill(6);receipt=json_value(read_snapshot(revision/'receipt.json',8192).decode(),reject_duplicates=True)
+    head=json_value(read_snapshot(folder/'head.json',8192).decode(),reject_duplicates=True)
+    latest=head.get('revision')
+    if type(latest) is not int or not 1<=latest<=1000:
+        raise InputError('invalid draft revision')
+    number=latest if draft_revision is None else draft_revision
+    if type(number) is not int or not 1<=number<=latest:
+        raise InputError('unknown incident draft revision')
+    revision=folder/'revisions'/str(number).zfill(6)
+    receipt=json_value(read_snapshot(revision/'receipt.json',8192).decode(),reject_duplicates=True)
     manifest_bytes=read_snapshot(revision/'public/manifest.json',65536);digest=_hash(manifest_bytes)
-    if digest!=head.get('preview_sha256') or digest!=receipt.get('preview_sha256'):raise InputError('incident preview integrity mismatch')
+    if digest!=receipt.get('preview_sha256') or (number==latest and digest!=head.get('preview_sha256')):
+        raise InputError('incident preview integrity mismatch')
     source_bytes=read_snapshot(revision/'source.json',65536)
     if _hash(source_bytes)!=receipt.get('source_sha256'):raise InputError('incident source integrity mismatch')
     source=json_value(source_bytes.decode(),reject_duplicates=True)
@@ -568,8 +575,8 @@ def _submission(value,payload,action_sha256):
     except (ValueError,TypeError) as exc:raise InputError('invalid incident submission receipt') from exc
     return value
 
-def send_plan(state_dir,draft_id,repository,*,expected_sha256):
-    view,_,_,_=_load(state_dir,draft_id);_expected(view,expected_sha256)
+def _send_plan(state_dir,draft_id,repository,*,expected_sha256,draft_revision=None):
+    view,_,_,_=_load(state_dir,draft_id,draft_revision=draft_revision);_expected(view,expected_sha256)
     if not isinstance(repository,str) or not re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9_.-]{1,100}',repository) or repository.split('/')[-1] in ('.','..'):raise InputError('repository must be an owner/name slug')
     if len(view['body'])>60000:raise InputError('send plan is limited to 60000 characters; reduce and preview the proposal before sending')
     payload=dict(repository=repository,title=view['title'],body=view['body'],attachments=[],preview_sha256=view['preview_sha256'])
@@ -579,6 +586,17 @@ def send_plan(state_dir,draft_id,repository,*,expected_sha256):
     return dict(action='recheck_reported_github_issue' if prior else 'create_github_issue_via_current_harness',**payload,
                 action_sha256=action_sha256,previous_submission=prior,requires_explicit_user_send=True,published=False,
                 note='Only an explicit user send of this exact preview authorizes the current harness GitHub connector. No network request was made.')
+
+def send_plan(state_dir,draft_id,repository,*,expected_sha256):
+    return _send_plan(state_dir,draft_id,repository,expected_sha256=expected_sha256)
+
+
+def reported_submission(state_dir,draft_id,repository,*,expected_sha256,draft_revision=None):
+    plan=_send_plan(state_dir,draft_id,repository,expected_sha256=expected_sha256,draft_revision=draft_revision)
+    if plan['previous_submission'] is None:
+        raise InputError('no verified submission receipt for this reviewed proposal and repository')
+    return plan['previous_submission']
+
 
 def record_submission(state_dir,draft_id,repository,response,*,expected_sha256,expected_action_sha256):
     plan=send_plan(state_dir,draft_id,repository,expected_sha256=expected_sha256)

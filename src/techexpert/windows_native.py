@@ -5,6 +5,7 @@ The caller supplies file/space budgets; these monitors are not an OS sandbox.
 """
 import ctypes as c
 from ctypes import wintypes as w
+from datetime import datetime, timedelta, timezone
 from contextlib import contextmanager
 import hashlib
 import os
@@ -147,8 +148,8 @@ def process_image(pid):
         return _image_path(kernel, handle)
 
 
-def process_io(pid, lifetime):
-    """Read process transfer counts through the same handle used to check lifetime."""
+def process_io(pid, lifetime, *, include_cpu=False):
+    """Read counters using a single handle tied to the selected process lifetime."""
     with _query_process(pid,synchronize=True) as (kernel,handle):
         times = [w.FILETIME() for _ in range(4)]
         if not kernel.GetProcessTimes(handle,*(c.byref(value) for value in times)):
@@ -165,7 +166,14 @@ def process_io(pid, lifetime):
         wait = kernel.WaitForSingleObject(handle,0)
         if wait != 258:
             return dict(status='not_running' if wait==0 else 'unavailable')
-        return dict(status='observed',read_bytes=counts.read_bytes,write_bytes=counts.write_bytes)
+        result = dict(status='observed',read_bytes=counts.read_bytes,write_bytes=counts.write_bytes)
+        if include_cpu:
+            created = datetime(1601, 1, 1, tzinfo=timezone.utc) + timedelta(microseconds=int(started)//10)
+            cpu_100ns = sum((value.dwHighDateTime << 32) | value.dwLowDateTime for value in times[2:])
+            result['cpu'] = dict(status='observed', pid=pid, lifetime=lifetime,
+                                 process_started_at=created.isoformat(), start_basis='windows_get_process_times',
+                                 total_cpu_ns=cpu_100ns*100)
+        return result
 
 
 def file_open_processes(path):

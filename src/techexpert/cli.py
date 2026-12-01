@@ -65,10 +65,39 @@ def main(argv=None):
         commands.add_parser(name).add_argument('document',type=Path)
     profile_impact=commands.add_parser('profile-impact');profile_impact.add_argument('before',type=Path);profile_impact.add_argument('after',type=Path)
     profile_save=commands.add_parser('profile-save');profile_save.add_argument('document',type=Path);profile_save.add_argument('--expected-revision',type=int,required=True)
+    monitor = commands.add_parser('observation-monitor', help='review and inspect a configured native journal event window')
+    monitor_steps = monitor.add_subparsers(dest='monitor_step', required=True)
+    monitor_steps.add_parser('preview').add_argument('document', type=Path)
+    monitor_snapshot = monitor_steps.add_parser('snapshot')
+    monitor_snapshot.add_argument('document', type=Path)
+    monitor_snapshot.add_argument('--expected-sha256', required=True)
+    monitor_start = monitor_steps.add_parser('start', help='start or resume the exact approved plan')
+    monitor_start.add_argument('document', type=Path)
+    monitor_start.add_argument('--expected-sha256', required=True)
+    for action in ('status', 'result', 'cancel'):
+        monitor_steps.add_parser(action).add_argument('run_id')
+    monitor_steps.add_parser('latest').add_argument('investigation_id')
+    monitor_steps.add_parser('handoff', help='exchange an approved plan and typed status between executors').add_argument('document', type=Path)
+    monitor_steps.add_parser('settings', help='read the configuration of the selected investigation').add_argument('investigation_id')
+    monitor_steps.add_parser('save-settings', help='save a plan revision without opening its sources').add_argument('document', type=Path)
+    monitor_timeline = monitor_steps.add_parser('timeline', help='read a sealed episode and its pinned SQL/OS captures')
+    monitor_timeline.add_argument('run_id')
+    monitor_timeline.add_argument('--investigation-revision', type=int)
+    monitor_timeline.add_argument('--attachment', action='append')
+    monitor_timeline.add_argument('--html', type=Path)
     setup = commands.add_parser('profile-setup', help='prepare source settings in the current chat without a browser')
     setup_steps = setup.add_subparsers(dest='setup_step', required=True)
     inspect_setup = setup_steps.add_parser('inspect')
-    inspect_setup.add_argument('--investigation')
+    setup_target = inspect_setup.add_mutually_exclusive_group()
+    setup_target.add_argument('--investigation')
+    setup_target.add_argument('--connection', help='existing named connection ID, or new')
+    catalogue_setup = setup_steps.add_parser('catalogue', help='list local named connections and the active profile')
+    catalogue_setup.add_argument('--reference', type=Path, help='resolve an exact catalogue reference from a saved JSON object')
+    bind_preview = setup_steps.add_parser('bind-preview', help='review exact saved connections for one investigation')
+    bind_preview.add_argument('request', type=Path)
+    bind_apply = setup_steps.add_parser('bind-apply', help='bind reviewed connections to the selected investigation')
+    bind_apply.add_argument('plan', type=Path)
+    bind_apply.add_argument('--expected-sha256', required=True)
     preview_setup = setup_steps.add_parser('preview')
     preview_setup.add_argument('request', type=Path)
     apply_setup = setup_steps.add_parser('apply')
@@ -80,6 +109,7 @@ def main(argv=None):
     check_setup.add_argument('--source', required=True)
     check_setup.add_argument('--base', help='selected infobase ID for an SQL check')
     check_setup.add_argument('--query', help='fixed SQL adapter query (default: capabilities)')
+    check_setup.add_argument('--previous-check', type=Path, help='one previous check result for comparison')
     check_setup.add_argument('--start', help='Query Store period start in ISO 8601 with offset')
     check_setup.add_argument('--end', help='Query Store period end in ISO 8601 with offset')
     setup_ras = setup_steps.add_parser('discover-ras', help='read registered infobases from an explicitly selected RAS')
@@ -163,13 +193,14 @@ def main(argv=None):
     events.add_argument('--limit', type=int, default=20)
     events.add_argument('--linked-run', action='store_true', help='only records inside the verified job marker window')
     events.add_argument('--start');events.add_argument('--end')
-    init = commands.add_parser('init', help='configure sources for the environment or a selected investigation')
+    init = commands.add_parser('init', help='open the local desktop portal or configure sources in the terminal')
     init_surface = init.add_mutually_exclusive_group()
     init_surface.add_argument('--open-browser', action='store_true')
     init_surface.add_argument('--cli', action='store_true', help='configure sources interactively in the terminal')
     init.add_argument('--ttl', type=int, default=900)
     init.add_argument('--investigation')
     init.add_argument('--observation', action='store_true', help='prepare an observation in the selected investigation')
+    init.add_argument('--expert-library', type=Path, help='local ZIP of the full library for the desktop portal')
     init.add_argument('--resume', help='resume a saved draft in --cli')
     init.add_argument('--entrypoint-sha256')
     chat = commands.add_parser('chat-export', help='locally search a selected chat from a Telegram Desktop JSON or HTML export')
@@ -340,7 +371,10 @@ def main(argv=None):
     commands.add_parser('templates')
     template_save=commands.add_parser('template-save',help='save an inert private template variant, without source access')
     template_save.add_argument('request',type=Path);template_save.add_argument('--expected-revision',type=int,required=True)
-    help_source=commands.add_parser('source-help');help_source.add_argument('type',choices=SOURCE_TYPES)
+    help_source = commands.add_parser('source-help')
+    help_source.add_argument('type', choices=SOURCE_TYPES)
+    help_source.add_argument('--operation', action='append', default=[],
+                             help='include a selected operation; repeat for several')
     template=commands.add_parser('template');template.add_argument('template_id');template.add_argument('--variant')
     template.add_argument('--revision',type=int)
     template.add_argument('--database-mode',choices=('file','server','unknown'))
@@ -398,6 +432,12 @@ def main(argv=None):
     incident_send.add_argument('--expected-sha256',required=True)
     incident_record=commands.add_parser('incident-record-submission');incident_record.add_argument('draft_id');incident_record.add_argument('response',type=Path)
     incident_record.add_argument('--repository',required=True);incident_record.add_argument('--expected-sha256',required=True);incident_record.add_argument('--expected-action-sha256',required=True)
+    incident_review = commands.add_parser('incident-review', help='read the review state of one recorded GitHub issue')
+    incident_review.add_argument('draft_id')
+    incident_review.add_argument('--repository', required=True)
+    incident_review.add_argument('--expected-sha256', required=True)
+    incident_review.add_argument('--revision', type=int, help='revision of the submitted draft')
+    incident_review.add_argument('--readback', type=Path, help='bounded projection of the selected issue')
     args = parser.parse_args(argv)
     if args.command=='mcp-stdio':
         from .mcp_server import serve
@@ -522,24 +562,81 @@ def main(argv=None):
             from .inputs import json_value, read_snapshot
 
             if args.setup_step == 'inspect':
-                result = profile_setup.inspect(args.state_dir, args.investigation)
+                result = profile_setup.inspect(args.state_dir, args.investigation, connection_id=args.connection)
+            elif args.setup_step == 'catalogue':
+                from . import profile_catalogue
+
+                if args.reference is None:
+                    result = profile_catalogue.listing(args.state_dir)
+                else:
+                    reference = json_value(read_snapshot(args.reference, 16 * 1024).decode('utf-8-sig'), reject_duplicates=True)
+                    result = profile_catalogue.resolve(args.state_dir, reference)
             elif args.setup_step == 'discover-ras':
                 from .profiles import discover_ras
                 result = discover_ras(args.endpoint, executable=args.executable, docker_container=args.docker_container,
                                       cluster=args.cluster, infobase=args.infobase, properties_via=args.properties_via)
-            elif args.setup_step == 'preview':
+            elif args.setup_step in ('preview', 'bind-preview'):
+                from . import investigation_profiles
+
                 request = json_value(read_snapshot(args.request, 2 * 1024**2).decode('utf-8-sig'), reject_duplicates=True)
-                result = profile_setup.preview(args.state_dir, request)
+                prepare = investigation_profiles.preview if args.setup_step == 'bind-preview' else profile_setup.preview
+                result = prepare(args.state_dir, request)
             else:
                 plan = json_value(read_snapshot(args.plan, 2 * 1024**2).decode('utf-8-sig'), reject_duplicates=True)
-                if args.setup_step == 'check':
+                if args.setup_step == 'bind-apply':
+                    from . import investigation_profiles
+
+                    result = investigation_profiles.apply(args.state_dir, plan, expected_sha256=args.expected_sha256)
+                elif args.setup_step == 'check':
                     window = None if args.start is None and args.end is None else dict(start=args.start, end=args.end)
+                    previous = None
+                    if args.previous_check:
+                        previous = json_value(read_snapshot(args.previous_check, 64 * 1024).decode('utf-8-sig'),
+                                              reject_duplicates=True)
+                        if not isinstance(previous, dict):
+                            raise InputError('previous check must be a saved profile-setup check result')
                     result = profile_setup.check(args.state_dir, plan, expected_sha256=args.expected_sha256,
-                                                 source_id=args.source, base_id=args.base, query=args.query, window=window)
+                                                 source_id=args.source, base_id=args.base, query=args.query,
+                                                 window=window, previous=previous)
                 else:
                     result = profile_setup.apply(args.state_dir, plan, expected_sha256=args.expected_sha256)
                     emit(result)
                     return 0 if result['status'] == 'applied' and result['current_profile_updated'] is not None else 1
+        elif args.command == 'observation-monitor':
+            from . import observation_monitor, observation_runner, observation_settings
+            from .inputs import json_value, read_snapshot
+
+            if args.monitor_step == 'handoff':
+                from . import capabilities, mcp_observation, observation_handoff
+
+                document = json_value(read_snapshot(args.document, observation_handoff.LIMIT).decode('utf-8-sig'),
+                                      reject_duplicates=True)
+                handoff = mcp_observation.normalize(dict(action='handoff', handoff=document), capabilities)
+                result = mcp_observation.execute(args.state_dir, handoff)['data']
+            elif args.monitor_step in ('preview', 'snapshot', 'start', 'save-settings'):
+                document = json_value(read_snapshot(args.document, 256 * 1024).decode('utf-8-sig'), reject_duplicates=True)
+                if args.monitor_step == 'save-settings':
+                    result = observation_settings.save_request(args.state_dir, document)
+                elif args.monitor_step == 'preview':
+                    result = observation_monitor.preview(args.state_dir, document)
+                elif args.monitor_step == 'snapshot':
+                    result = observation_monitor.snapshot(args.state_dir, document, expected_sha256=args.expected_sha256)
+                else:
+                    result = observation_runner.start(args.state_dir, document, expected_sha256=args.expected_sha256)
+            elif args.monitor_step == 'settings':
+                result = observation_settings.settings(args.state_dir, args.investigation_id)
+            elif args.monitor_step == 'latest':
+                result = observation_runner.latest(args.state_dir, args.investigation_id)
+            elif args.monitor_step == 'timeline':
+                from .observation_timeline import build, write_html
+
+                result = build(args.state_dir, args.run_id, revision=args.investigation_revision, attachments=args.attachment)
+                if args.html is not None:
+                    result = write_html(result, args.html)
+            else:
+                actions = dict(status=observation_runner.status, result=observation_runner.result,
+                               cancel=observation_runner.cancel)
+                result = actions[args.monitor_step](args.state_dir, args.run_id)
         elif args.command == 'profile':
             result = load_profile(args.state_dir, revision=args.revision) or dict(status='not_configured', next_step='init')
             if args.resolved and result.get('schema_version'):
@@ -611,6 +708,8 @@ def main(argv=None):
             if args.resume and not args.cli:
                 raise InputError('--resume requires --cli')
             if args.cli:
+                if args.expert_library:
+                    raise InputError('Параметр --expert-library используется для настольного портала.')
                 from .terminal_setup import run_setup
 
                 if hasattr(sys.stdin, 'reconfigure'):
@@ -625,7 +724,7 @@ def main(argv=None):
             from .gui import run_gui
             return run_gui(args.state_dir, open_browser=args.open_browser, ttl=args.ttl,
                            investigation_id=args.investigation, entrypoint_sha256=args.entrypoint_sha256,
-                           section='observation' if args.observation else 'sources')
+                           section='observation' if args.observation else 'sources', expert_library=args.expert_library)
         elif args.command == 'chat-export':
             from . import telegram_export
 
@@ -733,7 +832,7 @@ def main(argv=None):
             result=save_custom(args.state_dir,request,expected_revision=args.expected_revision)
         elif args.command=='source-help':
             from .source_help import source_help
-            result=source_help(args.type)
+            result = source_help(args.type, operations=args.operation)
         elif args.command=='template':
             from .incident_templates import plan
             result=plan(args.template_id,variant=args.variant,database_mode=args.database_mode,time_mode=args.time_mode,
@@ -829,6 +928,18 @@ def main(argv=None):
             if getattr(args,'summary',False):
                 result.pop('body',None)
                 if 'files' in result:result['files']=[{k:v for k,v in item.items() if k!='text'} for item in result['files']]
+        elif args.command == 'incident-review':
+            from .github_case_review import review
+            from .inputs import read_snapshot, json_value
+
+            readback = None
+            if args.readback is not None:
+                readback = json_value(read_snapshot(args.readback, 32768).decode('utf-8-sig'), reject_duplicates=True)
+                if not isinstance(readback, dict):
+                    raise InputError('incident review readback must be a JSON object')
+            result = review(args.state_dir, args.draft_id, args.repository,
+                            expected_sha256=args.expected_sha256, draft_revision=args.revision,
+                            readback=readback)
         elif args.command in ('retention-policy','retention-policy-save'):
             from . import retention_policy
             if args.command=='retention-policy':

@@ -95,7 +95,8 @@ class SetupWindows:
             return dict(status='cancelled', operation='init')
         try:
             server = create_server(state, ttl=request['ttl_seconds'], investigation_id=case, entrypoint_sha256=entrypoint,
-                                   section=request.get('section', 'sources'))
+                                   section=request.get('section', 'sources'), first_starter=True,
+                                   expert_library=request.get('expert_library'))
         except (OSError, ValueError):
             return _refuse('setup_listener_unavailable', 'Check loopback access and the selected investigation.')
         worker = Thread(target=server.serve_forever, daemon=True, name='techexpert-init')

@@ -19,6 +19,7 @@ from .storage import write_json
 MAX_DOCUMENT=17*1024**2
 MIN_FREE_STATE_BYTES = 10 * 1024**3
 PROMOTION_BLOCKED = 'promotion_blocked'
+WRITER_ACTIVE = 'operation writer is active; read status without takeover'
 
 
 class StateSpaceError(InputError):
@@ -166,7 +167,7 @@ def writer(folder):
         if stream.seek(0,2)==0:stream.write(b'0');stream.flush()
         try:
             _writer_lock(stream.fileno())
-        except (OSError,BlockingIOError) as exc:raise InputError('operation writer is active; read status without takeover') from exc
+        except (OSError,BlockingIOError) as exc:raise InputError(WRITER_ACTIVE) from exc
         try:yield
         finally:
             _writer_lock(stream.fileno(), unlock=True)

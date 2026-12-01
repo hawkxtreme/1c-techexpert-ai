@@ -1,7 +1,7 @@
 name: Suggest a knowledge case
 description: Propose a sanitized 1C diagnostic case for expert review
 title: "[Knowledge] "
-labels: [knowledge, expert-review]
+labels: [knowledge, expert-review, "case:received"]
 body:
   - type: textarea
     id: symptom

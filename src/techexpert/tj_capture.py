@@ -130,3 +130,67 @@ def read_prefix(path, max_bytes=MAX_FILE_BYTES, *, max_records=MAX_EVENTS, max_r
                      'Each file is observed separately; no atomic multi-file snapshot or database/run ownership is established.'],
         framing=_framing(data, max_records, max_record_bytes, json_lines=json_lines))
     return data, acquisition
+
+
+GROWTH_ANCHOR_BYTES = 4096
+
+
+def read_appended(path, previous, max_bytes):
+    """Observe a bounded addition twice, anchoring a resumed read to its saved position."""
+    if type(max_bytes) is not int or not 1 <= max_bytes <= MAX_FILE_BYTES:
+        raise InputError('TJ growth budget outside supported bounds')
+    path = Path(path).absolute()
+    if '..' in path.parts:
+        raise InputError('parent traversal in TJ growth path')
+    started = datetime.now(timezone.utc).isoformat()
+    scope = reader_scope.observe()
+    before_chain = chain(path)
+    visible = _identity(path.lstat())
+    offset, change, anchor = 0, None, b''
+    with _open(path) as stream:
+        first = os.fstat(stream.fileno())
+        identity = _identity(first)
+        if identity != visible:
+            raise SnapshotReadError('TJ input changed before it was opened', 'source_replaced')
+        if previous is not None:
+            if previous['file_identity'] != identity:
+                change = 'new_file_identity'
+            elif first.st_size < previous['offset']:
+                change = 'source_truncated'
+            else:
+                offset = previous['offset']
+                stream.seek(offset - previous['anchor_bytes'])
+                anchor, digest = _read(stream, previous['anchor_bytes'], keep=True)
+                if digest != previous['anchor_sha256']:
+                    offset, anchor, change = 0, b'', 'prefix_anchor_changed'
+                elif previous['reader_scope'] != scope:
+                    change = 'reader_domain_changed'
+        boundary = min(first.st_size, offset + max_bytes)
+        stream.seek(offset)
+        data, digest = _read(stream, boundary - offset, keep=True)
+        sizes = [first.st_size, _checked(stream, identity, boundary).st_size]
+        if anchor:
+            stream.seek(offset - len(anchor))
+            _, repeated_anchor = _read(stream, len(anchor), keep=False)
+            if repeated_anchor != hashlib.sha256(anchor).hexdigest():
+                raise SnapshotReadError('TJ cursor anchor changed during this read', 'prefix_changed')
+        stream.seek(offset)
+        _, repeated = _read(stream, boundary - offset, keep=False)
+        sizes.append(_checked(stream, identity, boundary).st_size)
+        if digest != repeated:
+            raise SnapshotReadError('TJ growth bytes changed between observations', 'prefix_changed')
+        final = path.lstat()
+        if chain(path) != before_chain or _identity(final) != identity:
+            raise SnapshotReadError('TJ input rotated during the growth read', 'source_replaced')
+        sizes.append(final.st_size)
+        if min(sizes) < boundary or any(after < before for before, after in zip(sizes, sizes[1:])):
+            raise SnapshotReadError('TJ input was truncated during observation', 'source_truncated')
+    if reader_scope.observe() != scope:
+        raise SnapshotReadError('TJ reader scope changed during observation', 'reader_scope_changed')
+    anchor = (anchor + data)[-GROWTH_ANCHOR_BYTES:]
+    position = dict(file_identity=identity, reader_scope=scope, offset=boundary,
+                    anchor_bytes=len(anchor), anchor_sha256=hashlib.sha256(anchor).hexdigest())
+    return data, dict(position=position, change=change, byte_start=offset, byte_end=boundary, sha256=digest,
+                      observed_sizes=sizes, started_at=started, finished_at=datetime.now(timezone.utc).isoformat(),
+                      unread_observed_bytes=max(sizes)-boundary, coherence='two_equal_bounded_range_reads',
+                      collection_coverage='unknown')

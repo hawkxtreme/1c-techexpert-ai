@@ -30,6 +30,8 @@ CONTEXT_DISCLOSURE_FORMAT = 'src/techexpert/assets/context-disclosure-format.jso
 CONTEXT_INTAKE_FORMAT = 'src/techexpert/assets/context-intake-format.json'
 CONTEXT_PROGRAM_FORMAT = 'src/techexpert/assets/context-program-format.json'
 GUI_DRAFT_FORMAT = 'src/techexpert/assets/gui-draft-format.json'
+PROFILE_CATALOGUE_FORMAT = 'src/techexpert/assets/profile-catalogue-format.json'
+OBSERVATION_RUN_FORMAT = 'src/techexpert/assets/observation-run-format.json'
 PROFILE_SOURCE_TYPES_FORMAT = 'src/techexpert/assets/profile-source-types-format.json'
 MIB = 1024**2
 ARCHIVE_LIMIT = 16*MIB
@@ -152,6 +154,8 @@ def read_package(path):
         context_intake_schemas=_additional_schemas(contents, listed, CONTEXT_INTAKE_FORMAT, 'context_intake'),
         context_program_schemas=_additional_schemas(contents, listed, CONTEXT_PROGRAM_FORMAT, 'context_program'),
          gui_draft_schemas=_additional_schemas(contents, listed, GUI_DRAFT_FORMAT, 'gui_drafts'),
+         profile_catalogue_schemas=_additional_schemas(contents, listed, PROFILE_CATALOGUE_FORMAT, 'profile_catalogue'),
+         observation_run_schemas=_additional_schemas(contents, listed, OBSERVATION_RUN_FORMAT, 'observation_run'),
          profile_source_type_schemas=_additional_schemas(contents, listed, PROFILE_SOURCE_TYPES_FORMAT, 'profile_source_types'))
 
 

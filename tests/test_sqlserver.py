@@ -58,7 +58,7 @@ class SQLServerTests(unittest.TestCase):
         return Client()
 
     def test_catalogue_and_history_window_are_finite_and_do_not_interpolate_input_sql(self):
-        self.assertEqual(set(self.queries.OPERATIONS),{'capabilities','requests','waits','locks','query_store'})
+        self.assertEqual(set(self.queries.OPERATIONS),{'capabilities','requests','waits','blockers','locks','query_store'})
         for op in self.queries.OPERATIONS:
             sql=self.queries.script(op,window=WINDOW if op=='query_store' else None)
             self.assertNotRegex(sql,r'(?i)\b(?:DROP|ALTER|INSERT|UPDATE|DELETE|GRANT|REVOKE|TRUNCATE|KILL|DBCC|EXECUTE|EXEC|BACKUP|RESTORE)\b')

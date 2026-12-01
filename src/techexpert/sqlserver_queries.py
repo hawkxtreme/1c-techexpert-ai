@@ -4,7 +4,7 @@ import re
 
 from .inputs import InputError
 
-OPERATIONS=('capabilities','requests','waits','locks','query_store')
+OPERATIONS=('capabilities','requests','waits','blockers','locks','query_store')
 PROFILES = {15: 'sqlserver-2019-monitor-v1', 16: 'sqlserver-2022-monitor-v1'}
 PERMISSION_FIELDS = {
     15: ('view_server_state', 'view_database_state'),
@@ -39,6 +39,11 @@ SELECTS={
  WHERE w.session_id<>@@SPID AND EXISTS
  (SELECT 1 FROM sys.dm_exec_requests r WHERE r.session_id=w.session_id AND r.database_id=DB_ID())
  ORDER BY w.session_id,w.exec_context_id,w.wait_duration_ms DESC""",
+ 'blockers':"""SELECT TOP(200) w.blocking_session_id AS session_id,s.login_time,COUNT_BIG(*) AS waiting_tasks
+ FROM sys.dm_os_waiting_tasks w LEFT JOIN sys.dm_exec_sessions s ON w.blocking_session_id=s.session_id
+ WHERE w.session_id<>@@SPID AND w.blocking_session_id>0 AND EXISTS
+ (SELECT 1 FROM sys.dm_exec_requests r WHERE r.session_id=w.session_id AND r.database_id=DB_ID())
+ GROUP BY w.blocking_session_id,s.login_time ORDER BY w.blocking_session_id""",
  'locks':"""SELECT TOP(200) l.request_session_id,s.login_time,l.resource_type,l.resource_subtype,l.resource_database_id,
  l.resource_description,l.resource_associated_entity_id,l.request_mode,l.request_type,l.request_status,
  l.request_owner_type,l.request_owner_id,l.request_owner_guid,l.request_exec_context_id

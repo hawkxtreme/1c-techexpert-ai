@@ -200,6 +200,8 @@ def _staged(state, release_id):
                 context_intake_schemas=archive['context_intake_schemas'],
                 context_program_schemas=archive['context_program_schemas'],
                 gui_draft_schemas=archive['gui_draft_schemas'],
+                profile_catalogue_schemas=archive['profile_catalogue_schemas'],
+                observation_run_schemas=archive['observation_run_schemas'],
                 profile_source_type_schemas=archive['profile_source_type_schemas'])
 
 
@@ -222,6 +224,8 @@ def _supports(package, observed):
                     context_intake_schemas=package['context_intake_schemas'],
                     context_program_schemas=package['context_program_schemas'],
                     gui_draft_schemas=package['gui_draft_schemas'],
+                    profile_catalogue_schemas=package.get('profile_catalogue_schemas', []),
+                    observation_run_schemas=package.get('observation_run_schemas', []),
                     profile_source_type_schemas=package['profile_source_type_schemas'])
 
 

@@ -3,6 +3,7 @@ from copy import deepcopy
 import json
 
 from . import __version__,capabilities as cap,check_history,investigation_task,os_observation,responses
+from . import mcp_observation
 from .inputs import InputError
 from .investigation_changes import schema as comparison_schema
 
@@ -32,11 +33,13 @@ CONTEXT_TASK='techexpert_investigation_task'
 OS_OBSERVATION='techexpert_os_observation'
 SETUP='techexpert_init'
 SETUP_ACTION='init-setup'
+OBSERVATION='techexpert_observation_monitor'
+OBSERVATION_ACTION='observation-monitor-control'
 PROGRESS='techexpert_investigation_progress'
 ATTACH_SCHEMA=cap.obj(dict(run_id=RUN,revision=cap.integer(1,1000,1)),('run_id','revision'))
 SETUP_SCHEMA=cap.obj(dict(action=cap.string(8, enum=['open','status','close']), operation_key=IDENTITY,
     investigation_id=CALL, entrypoint_sha256=cap.SHA256, ttl_seconds=dict(type='integer', minimum=1, maximum=900),
-    section=cap.string(12, enum=['sources', 'observation'])),
+    section=cap.string(12, enum=['sources', 'observation']), expert_library=cap.string(2048)),
     ('action','operation_key'))
 
 
@@ -53,7 +56,7 @@ def control_names(profile):
     if profile in ('full', 'context'):
         names.update((CONTEXT_READ,CONTEXT_INTAKE,CONTEXT_ATTACH,CONTEXT_TASK))
     if profile=='full':
-        names.update((OS_OBSERVATION,SETUP))
+        names.update((OS_OBSERVATION,SETUP,OBSERVATION))
     return names
 
 
@@ -140,6 +143,15 @@ def tools(profile='full'):
             inputSchema=os_observation.argument_schema(),outputSchema=responses.schema(),
             description='Preview, record the exact user-approved OS observation, or read its remaining budget. Does not launch a collection.',
             annotations=dict(readOnlyHint=False,destructiveHint=False,idempotentHint=True,openWorldHint=False)))
+    if OBSERVATION in controls:
+        result.append(dict(name=OBSERVATION,title='observation.monitor',inputSchema=mcp_observation.schema(cap),
+            outputSchema=responses.schema(),
+            description='Read or save case plan settings and review a scoped journal, SQL or OS condition. '
+                        'Start collection only with the approved plan hash. '
+                        'Use the same plan hash to resume. Read status, latest per investigation, or a sealed episode. '
+                        'Use handoff for a reviewed plan and bounded status exchange between executors. '
+                        'Cancel by exact run ID. Closing this MCP session leaves an admitted worker running.',
+            annotations=dict(readOnlyHint=False,destructiveHint=False,idempotentHint=True,openWorldHint=True)))
     if SETUP in controls:
         result.append(dict(name=SETUP,title='init',inputSchema=deepcopy(SETUP_SCHEMA),outputSchema=responses.schema(),
             description='Open the local browser setup window explicitly and return its loopback URL. Give it one fresh key per requested setup. '
@@ -149,6 +161,8 @@ def tools(profile='full'):
 
 
 def prepare(name,arguments,profile='full'):
+    if name == OBSERVATION:
+        return OBSERVATION_ACTION,mcp_observation.normalize(arguments,cap),None
     if name == SETUP:
         request = cap.validate(arguments, SETUP_SCHEMA)
         if request['action'] == 'open':

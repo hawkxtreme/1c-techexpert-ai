@@ -6,7 +6,7 @@
     "cases": [1],
     "artifacts": [1, 2],
     "comparisons": [1],
-    "investigations": [1, 2],
+    "investigations": [1, 2, 3],
     "custom-templates": [1],
     "operations": [1, 2, 3],
     "kernel-calls": [1]

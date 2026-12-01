@@ -1,5 +1,6 @@
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -12,7 +13,7 @@ from src.techexpert.inputs import InputError
 from src.techexpert import operation_state as fs
 from src.techexpert.profile_resources import effective_profile
 from src.techexpert.setup_profile import SetupProfile, check_source
-from src.techexpert.terminal_setup import TerminalSetup
+from src.techexpert.terminal_setup import TerminalSetup, run_setup
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -29,7 +30,7 @@ class TerminalSetupTest(unittest.TestCase):
             [sys.executable, '-X', 'utf8', str(ROOT / 'techexpert.py'), '--state-dir', str(self.state),
              'init', '--cli', *options],
             input='\n'.join([*map(str, answers), '']), capture_output=True, text=True, encoding='utf-8',
-            cwd=ROOT, timeout=90)
+            cwd=ROOT, timeout=90, env=dict(os.environ, APPDATA=str(self.root / 'appdata')))
         self.assertEqual(result.returncode, exit_code, result.stdout + result.stderr[-4000:])
         return json.loads(result.stdout), result.stderr
 
@@ -41,6 +42,25 @@ class TerminalSetupTest(unittest.TestCase):
         self.assertIsNone(result['investigation_id'])
         self.assertFalse((self.state / 'profiles').exists())
         self.assertFalse((self.state / 'investigations').exists())
+
+    def test_first_starter_selection_saves_and_returns_the_linked_case(self):
+        starter = self.root / 'ibases.v8i'
+        starter.write_text('[Бухгалтерия]\nConnect=Srvr="one-c-1";Ref="acc";\nID=first\n'
+                           '[Бухгалтерия]\nConnect=Srvr="one-c-2";Ref="acc";\nID=second\n', encoding='utf-8')
+        case = investigations.create(self.state, {'task': 'Проверка обмена'})
+        out = io.StringIO()
+        with patch.object(discovery, 'default_starter_path', return_value=starter), \
+             patch.object(discovery, 'inspect_ras', side_effect=AssertionError('starter contacted RAS')):
+            result = run_setup(self.state, investigation_id=case['investigation_id'],
+                               stdin=io.StringIO('one-c-2\n1\n'), output=out)
+        self.assertEqual(result['status'], 'saved')
+        self.assertEqual(result['investigation_id'], case['investigation_id'])
+        self.assertEqual(result['investigation_revision'], case['revision'] + 1)
+        saved = investigations.load(self.state, case['investigation_id'])['profile_snapshot']
+        self.assertEqual(result['profile_revision'], saved['revision'])
+        self.assertEqual(saved['bases'][0]['registrations'][0]['entry_id'], 'second')
+        self.assertEqual(effective_profile(saved)['bases'][0]['connection'], 'Srvr=one-c-2;Ref=acc')
+        self.assertIn('Найдено 1 из 2.', out.getvalue())
 
     def test_start_from_tj_then_select_exchange_participants_and_shared_ras(self):
         journal = self.root / 'first.log'

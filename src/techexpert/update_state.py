@@ -5,7 +5,7 @@ import re
 import stat
 
 from . import check_history, context_excerpt, context_intake, context_program, fix_verification, investigation_progress, investigation_task, native_jr_sqlite, operation_state as fs, operations, os_observation, report_references
-from . import apdex_preparation, client_episode, setup_drafts
+from . import apdex_preparation, client_episode, profile_catalogue, setup_drafts
 from .context_disclosure import APDEX_VIEW, CLIENT_VIEW, VIEW_READER_CAPABILITIES
 from .context_os_window import READER_CAPABILITY as OS_WINDOW_READER
 from .os_storage import READER_CAPABILITY as OS_STORAGE_READER
@@ -15,7 +15,7 @@ from . import logcfg_observation, native_jr, native_tj
 
 
 FORMATS = dict(profiles=[1,2], cases=[1], artifacts=[1,2], comparisons=[1],
-    investigations=[1,2], **{'custom-templates':[1], 'operations':[1,2,3], 'kernel-calls':[1]})
+    investigations=[1,2,3], **{'custom-templates':[1], 'operations':[1,2,3], 'kernel-calls':[1]})
 STATE_CONTRACT = dict(schema_version=1, family='techexpert-local-state', schemas=FORMATS)
 _ID = re.compile(r'[a-f0-9]{32}')
 _RUN = re.compile(r'[a-f0-9]{64}')
@@ -29,7 +29,8 @@ def supports(metadata, observed, *, case_retirement_schemas=(), report_retiremen
              context_program_schemas=(), report_reference_schemas=(), investigation_progress_schemas=(),
              check_history_schemas=(), investigation_task_schemas=(), os_observation_schemas=(), jr_lgd_schemas=(),
              fix_verification_schemas=(), apdex_preparation_schemas=(), gui_draft_schemas=(),
-             profile_source_type_schemas=(), native_journal_schemas=()):
+             profile_source_type_schemas=(), native_journal_schemas=(), profile_catalogue_schemas=(),
+             observation_run_schemas=()):
     contract = metadata['state_contract']
     if contract is None and metadata['version'] in ('0.34.0','0.35.0'):
         contract = dict(STATE_CONTRACT, schemas=dict(FORMATS, operations=[1]))
@@ -61,6 +62,8 @@ def supports(metadata, observed, *, case_retirement_schemas=(), report_retiremen
             and set(observed.get('context-intake', ())) <= set(context_intake_schemas)
             and set(observed.get('context-program', ())) <= set(context_program_schemas)
             and set(observed.get('gui-drafts', ())) <= set(gui_draft_schemas)
+            and set(observed.get('profile-catalogue', ())) <= set(profile_catalogue_schemas)
+            and set(observed.get('observation-runs', ())) <= set(observation_run_schemas)
             and set(observed.get('profile-source-types', ())) <= set(profile_source_type_schemas))
 
 
@@ -93,6 +96,8 @@ def inspect_state(state):
     schemas['context-intake'] = set()
     schemas['context-program'] = set()
     schemas['gui-drafts'] = set()
+    schemas['profile-catalogue'] = set()
+    schemas['observation-runs'] = set()
     schemas['profile-source-types'] = set()
     problems = []
     remaining_bytes = 64*1024**2
@@ -244,17 +249,25 @@ def inspect_state(state):
                         report = document(path/'report.json')
                         schema(kind,report)
                         if kind == 'investigations':
+                            if report.get('schema_version') == 3:
+                                from .investigation_profiles import validate_case_record
+
+                                validate_case_record(report)
                             inspect_source_types(report.get('profile_snapshot'))
                             version = report_references.observed_format(report)
                             if version is not None:
                                 schemas['report-references'].add(version)
                             if 'stage_decision' in report:
                                 schemas['investigation-progress'].add(investigation_progress.FORMAT)
-                            if {'measurement', 'collection_budget'} & (report.get('observation_plan') or {}).keys():
-                                from .observation_settings import READER_CAPABILITY, validate_plan_options
+                            observation = report.get('observation_plan') or {}
+                            if {'measurement', 'collection_budget', 'retention_days'} & observation.keys():
+                                from .observation_settings import READER_CAPABILITY, RETENTION_READER_CAPABILITY, validate_plan_options
 
-                                validate_plan_options(report['observation_plan'])
-                                schemas['investigation-progress'].add(READER_CAPABILITY)
+                                validate_plan_options(observation)
+                                if 'retention_days' in observation:
+                                    schemas['investigation-progress'].add(RETENTION_READER_CAPABILITY)
+                                else:
+                                    schemas['investigation-progress'].add(READER_CAPABILITY)
                             if 'source_gaps' in report or (report.get('observation_plan') or {}).get('status')=='evidence_unavailable':
                                 from .occurrence_resume import READER_CAPABILITY, gaps
                                 gaps(report)
@@ -374,6 +387,26 @@ def inspect_state(state):
         for path in children(state / setup_drafts.ROOT.parent):
             if path.suffix == '.json' and _ID.fullmatch(path.stem):
                 inspect_source_types(document(path, setup_drafts.MAX_BYTES).get('profile'))
+        catalogue_folder = state / 'profile-catalogue'
+        if fs.writer_active(catalogue_folder):
+            problems.append(dict(kind='profile-catalogue', status='active'))
+        catalogue_file = catalogue_folder / 'catalogue.json'
+        if _exists(catalogue_file):
+            authored = profile_catalogue.validate_catalogue(document(catalogue_file, profile_catalogue.MAX_INDEX_BYTES))
+            schema('profile-catalogue', authored)
+        from . import observation_runner
+        for folder in children(state / 'observation-runs'):
+            if folder.name == 'by-investigation':
+                continue
+            if not _RUN.fullmatch(folder.name) or not folder.is_dir():
+                raise InputError('unexpected observation state entry')
+            if fs.writer_active(folder / 'admission') or fs.writer_active(folder):
+                problems.append(dict(kind='observation-runs', status='active'))
+            else:
+                owner = observation_runner._launch_state(folder)
+                if owner in ('running', 'starting', 'unknown'):
+                    problems.append(dict(kind='observation-runs', status='unknown' if owner == 'unknown' else 'active'))
+            schema('observation-runs', observation_runner._saved_plan(folder))
         for folder in children(state / setup_drafts.ROOT):
             if not folder.is_dir() or (folder.name != 'environment' and not _ID.fullmatch(folder.name)):
                 raise InputError('unexpected setup draft scope')

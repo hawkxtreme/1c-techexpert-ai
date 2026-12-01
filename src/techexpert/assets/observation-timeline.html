@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-__NONCE__'; script-src 'nonce-__NONCE__'; base-uri 'none'; form-action 'none'">
+<title>Хронология наблюдения</title>
+<style nonce="__NONCE__">
+:root{color-scheme:light;background:#f6f5f1;color:#1f2622;font:15px/1.5 "Segoe UI",sans-serif}
+body{margin:0}
+main{max-width:1180px;margin:auto;padding:32px 42px 64px}
+h1,h2,p{margin:0 0 10px}
+h1{font-size:30px}
+h2{font-size:18px}
+section,article{border:1px solid #d5d9d3;border-radius:10px;background:#fff;padding:16px}
+.ruler{margin:16px 0}
+.ruler input{width:100%;margin:12px 0;accent-color:#185746}
+#moment-text{font-variant-numeric:tabular-nums}
+#limits{display:flex;justify-content:space-between;gap:12px;color:#4d5953;font-size:13px}
+#jump{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+#series{display:grid;grid-template-columns:repeat(auto-fit,minmax(285px,1fr));gap:14px}
+#series article{min-width:0;overflow-wrap:anywhere}
+button{padding:6px 12px;border:1px solid #a7b4ac;border-radius:6px;color:#1b3227;background:#f8faf8;cursor:pointer;font:inherit}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #1a7054;outline-offset:2px}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{border-bottom:1px solid #e4e8e3;padding:5px 7px;text-align:left}
+small,.note{color:#46574e}
+details{margin-top:16px}
+code{overflow-wrap:anywhere}
+</style>
+</head>
+<body><main>
+<header><h1 id="title">Хронология наблюдения</h1><p id="case"></p></header>
+<section class="ruler" aria-label="Общая шкала UTC">
+<label for="moment">Момент на шкале UTC</label>
+<output id="moment-text" for="moment"></output>
+<input id="moment" type="range" min="0" value="0" step="1">
+<div id="limits"><span id="low"></span><span id="high"></span></div>
+<div id="jump"></div>
+<p class="note" id="clock"></p>
+</section>
+<div id="series"></div>
+<details id="coverage-panel"><summary>Источники и ограничения</summary><ul id="coverage"></ul><p id="gap-note"></p><code id="result-key"></code></details>
+</main>
+<script id="observations" type="application/json">__DATA__</script>
+<script nonce="__NONCE__">
+'use strict';
+const documentData = JSON.parse(document.querySelector('#observations').textContent);
+const q = selector => document.querySelector(selector);
+const el = (tag,text) => { const item=document.createElement(tag); if (text!==undefined) item.textContent=text; return item; };
+const lower = Date.parse(documentData.window.start), upper = Date.parse(documentData.window.end);
+const axis = q('#moment');
+const rounded = value => typeof value==='number' ? new Intl.NumberFormat('ru',{maximumFractionDigits:6}).format(value) : 'нет значения';
+const dateLabel = value => new Date(value).toISOString().replace('T',' ').replace('Z',' UTC');
+const captions={sql_wait:'Ожидающие сеансы SQL',sql_block:'Блокирующие сеансы SQL',
+  process_cpu:'CPU процесса',disk:'Счётчики дисков'};
+const states={known:'Измерено',observed:'Снимок получен',visible_empty:'В видимой выборке нет строк',
+  unavailable:'Измерение недоступно',visibility_unknown:'Полнота видимой выборки неизвестна',
+  no_measurements_in_window:'Измерений в окне нет',outside_window:'Снимок за пределами окна',
+  access_denied:'Доступ отклонён',warmup:'Начальная выборка',unknown_capture_time:'Время снимка неизвестно',
+  non_timeline_capture:'Тип снимка вне хронологии',completed:'Замер завершён',cancelled:'Замер остановлен',
+  not_sampled:'Замер не получен', interrupted:'Результат сбора не подтверждён',
+  at_or_above_threshold:'Порог достигнут', below_threshold:'Ниже порога', metric_unavailable:'Счётчик недоступен',
+  time_scope_unverified:'Время снимка выходит за проверенное окно', database_scope_unverified:'База снимка не подтверждена',
+  invalid_sample:'Формат снимка не подтверждён', truncated_selection:'Выборка усечена'};
+const stateName = code => states[code] || code || 'Неизвестно';
+function table(columns, rows) {
+  if (!rows.length) return null;
+  const target=el('table'), head=el('tr');
+  for (const col of columns) head.append(el('th',col));
+  const thead=el('thead'); thead.append(head); target.append(thead);
+  const body=el('tbody');
+  for (const values of rows) {
+    const line=el('tr'); for (const value of values) line.append(el('td',value ?? 'неизвестно')); body.append(line);
+  }
+  target.append(body); return target;
+}
+function choose(points, at, interval) {
+  if (interval) return points.filter(row => Date.parse(row.interval.start) <= at && at <= Date.parse(row.interval.end));
+  const nearest = new Map();
+  for (const row of points) {
+    const source = row.evidence.profile_source_id || 'journal';
+    const key = source+'/'+(row.evidence.base_id || '');
+    const distance = Math.abs(Date.parse(row.at)-at);
+    if(!nearest.has(key) || distance<nearest.get(key).distance) nearest.set(key,{distance,rows:[row]});
+    else if(distance===nearest.get(key).distance) nearest.get(key).rows.push(row);
+  }
+  return Array.from(nearest.values()).flatMap(match=>match.rows);
+}
+function renderPoint(point, measure) {
+  const box=el('div');
+  const acquisition=point.interval || point.acquired;
+  box.append(el('p', point.reported_at || point.at));
+  if(acquisition?.start && acquisition?.end)
+    box.append(el('small',(point.interval?'Интервал измерения ':'Чтение с ')+acquisition.start+' — '+acquisition.end));
+  if(point.observed_clock_offset) {
+    const {minimum_seconds,maximum_seconds}=point.observed_clock_offset;
+    box.append(el('small','Смещение часов SQL относительно исполнителя от '+rounded(minimum_seconds)+' до '+rounded(maximum_seconds)+' с'));
+  }
+  if(point.kind==='condition') {
+    const unit=({percent:'%',requests:'запросы',blocking_sessions:'сеансы'})[point.unit] || point.unit;
+    const coordinate=[point.node,point.instance].filter(Boolean);
+    if(coordinate.length) box.append(el('p',coordinate.join(' · ')));
+    if(Number.isFinite(point.value))
+      box.append(el('p',(point.lower_bound_only?'Не менее ':'')+rounded(point.value)+' '+unit+' · порог '+rounded(point.minimum)+' '+unit));
+    box.append(el('p',stateName(point.status)+(point.selected?' · подтверждает событие':'')));
+  } else if(point.kind==='process_cpu') {
+    const facts=[point.node,point.pid ? 'PID '+point.pid : null,point.process_started_at].filter(Boolean);
+    box.append(el('p',facts.join(' · ')));
+    box.append(el('p',point.value===null ? stateName(point.status) :
+      rounded(point.value)+' с CPU за '+rounded(point.interval_seconds)+' с'));
+  } else if(point.kind==='disk') {
+    box.append(el('p',(point.node || '')+' · интервал '+rounded(point.interval_seconds)+' с'));
+    const grid=table(['Устройство','Счётчик','Значение'],point.metrics.map(row =>
+      [row.device,row.metric,row.value===null ? stateName(row.status) : rounded(row.value)+' '+(row.unit==='requests'?'запросы':row.unit)]));
+    if(grid) box.append(grid);
+    else box.append(el('p',stateName(point.status)));
+  } else if(point.kind==='sql_wait' || point.kind==='sql_block') {
+    box.append(el('p',[point.database,stateName(point.status)].filter(Boolean).join(' · ')));
+    const grid=point.kind==='sql_wait'
+      ? table(['Сеанс','Блокирует','Ожидание','мс'],point.rows.map(row =>
+        [row.session_id,row.blocking_session_id ?? row.blocking_sessions?.join(', '),row.wait_type,row.wait_duration_ms]))
+      : table(['Сеанс','Вход по часам сервера','Задач ждут'],point.rows.map(row =>
+        [row.session_id,row.login_time_reported,row.waiting_tasks]));
+    if(grid) box.append(grid);
+  } else {
+    box.append(el('p',(point.event || 'Тип события не определён')+' · '+({event:'событие',before:'до события',after:'после события',same_reported_second:'та же секунда'}[point.role] || 'запись')));
+    if(point.precision_seconds) box.append(el('small','Разрешение времени '+rounded(point.precision_seconds)+' с'));
+    const origin=[point.base_name,point.node,point.source_member].filter(Boolean);
+    if(origin.length) box.append(el('small',origin.join(' · ')));
+  }
+  if(!point.interval && Date.parse(point.at)!==measure)
+    box.append(el('small','Разница со шкалой '+rounded(Math.abs(Date.parse(point.at)-measure)/1000)+' с'));
+  return box;
+}
+function render() {
+  const selected=lower+Number(axis.value);
+  q('#moment-text').value=dateLabel(selected);
+  const root=q('#series'); root.replaceChildren();
+  for(const lane of documentData.series){
+    const card=el('article'); card.append(el('h2',captions[lane.kind]||lane.title));
+    const interval=lane.kind==='process_cpu'||lane.kind==='disk';
+    const points=choose(lane.points,selected,interval);
+    if(!points.length) card.append(el('p',interval?'Нет измерения на выбранном интервале':'Снимок отсутствует'));
+    for(const row of points.slice(0,8)) card.append(renderPoint(row,selected));
+    if(points.length>8) card.append(el('small','Ещё совпадающих измерений '+(points.length-8)));
+    root.append(card);
+  }
+}
+q('#case').textContent=documentData.case_title || documentData.investigation_id;
+q('#low').textContent=dateLabel(lower); q('#high').textContent=dateLabel(upper);
+q('#clock').textContent='Шкала использует сохранённые отметки источников. Согласование часов ожидает проверки.';
+axis.max=Math.max(0,upper-lower);
+const anchors=[['Начало',lower],['К событию',Date.parse(documentData.trigger_at)],['Конец',upper]];
+for(const [label,at] of anchors){
+  if(!Number.isFinite(at))continue;
+  const button=el('button',label); button.type='button'; button.addEventListener('click',()=>{axis.value=at-lower;render();});
+  q('#jump').append(button);
+}
+for(const row of documentData.source_coverage){
+  const label=row.attachment_id || row.profile_source_id;
+  q('#coverage').append(el('li',label+' · '+row.kind+' · '+stateName(row.status)));
+}
+q('#gap-note').textContent='Отметки о пробелах '+documentData.gap_count+(documentData.omitted_points?' · точек сверх лимита '+documentData.omitted_points:'');
+q('#result-key').textContent=documentData.run_id;
+axis.value=Number.isFinite(Date.parse(documentData.trigger_at)) ? Date.parse(documentData.trigger_at)-lower : 0;
+axis.addEventListener('input',render);
+render();
+</script>
+</body></html>

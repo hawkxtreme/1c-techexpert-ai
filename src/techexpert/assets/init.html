@@ -3,16 +3,26 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Источники · 1C TechExpert AI</title>
+  <title>1C TechExpert AI</title>
   <style nonce="__CSP_NONCE__">
     :root { color-scheme: light dark; --background: light-dark(#f6f4ee,#22211f); --surface: light-dark(#fff,#2c2a27); --text: light-dark(#302c22,#f1ede3); --muted: light-dark(#6b6355,#bfb7a7); --border: light-dark(#dcd6c9,#514a3e); --soft: light-dark(#f7f3e7,#363228); --yellow: light-dark(#ffe15a,#e3bc3e); --red: light-dark(#ad252a,#ff9d98); --error: light-dark(#a52725,#ffb1a9); }
     * { box-sizing: border-box; }
     body { margin: 0; background: var(--background); color: var(--text); font: 15px/1.5 system-ui,sans-serif; }
     [hidden] { display: none !important; }
-    header { background: var(--yellow); color: #6b171b; padding: 17px max(18px,calc((100% - 940px)/2)); }
-    header strong { font-size: 19px; font-weight: 600; }
-    header p { color: #4d421b; margin: 3px 0 0; font-size: 13px; }
-    main { max-width: 940px; margin: 0 auto; padding: 22px 18px 40px; }
+    .portal-header { position: sticky; inset-block-start: 0; z-index: 3; background: #262820; color: #fffaf0; }
+    .portal-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 26px; max-width: 1160px; margin: 0 auto; padding: 11px 18px; }
+    .portal-brand { font-size: 18px; font-weight: 650; letter-spacing: -.025em; }
+    .portal-nav { display: flex; flex-wrap: wrap; gap: 5px; }
+    .portal-nav button { border: 0; background: transparent; color: #f2ecdc; padding: 7px 13px; }
+    .portal-nav button:hover { background: #383b30; }
+    .portal-nav button[aria-current="page"] { color: #29261b; background: #ffdf58; font-weight: 650; }
+    main { max-width: 940px; margin: 0 auto; padding: 24px 18px 40px; }
+    main.portal-wide { max-width: 1260px; }
+    .portal-frame { display: block; width: 100%; scroll-margin-top: 76px; height: max(580px, calc(100dvh - 132px)); border: 1px solid var(--border); border-radius: 8px; background: #faf9f5; }
+    .knowledge-body { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; margin: 0; }
+    .knowledge-links { margin: 0; padding-inline-start: 1.4em; overflow-wrap: anywhere; }
+    .knowledge-links a { color: var(--red); }
+    #investigation-task { margin-block-end: 14px; }
     h1 { font-size: 26px; font-weight: 600; line-height: 1.2; margin: 0 0 7px; }
     h2 { font-size: 17px; font-weight: 600; margin: 0; }
     p { margin: 0; }
@@ -85,7 +95,16 @@
   </style>
 </head>
 <body>
-  <header><strong>1C TechExpert AI</strong><p>Настройка источников для агента в текущем чате</p></header>
+  <header class="portal-header">
+    <div class="portal-bar">
+      <strong class="portal-brand">1C TechExpert AI</strong>
+      <nav class="portal-nav" aria-label="Разделы TechExpert">
+        <button type="button" data-portal="sources" aria-current="page">Подключения</button>
+        <button type="button" data-portal="observation" aria-controls="portal-observation">Замеры</button>
+        <button type="button" data-portal="knowledge" aria-controls="portal-knowledge">База знаний</button>
+      </nav>
+    </div>
+  </header>
   <main id="source-app">
     <nav class="steps" aria-label="Настройка окружения">
       <button type="button" data-step="bases" aria-current="step">Базы</button>
@@ -101,10 +120,45 @@
       <p id="draft-status" class="action-status" role="status" hidden></p>
     </div>
     <p class="note" id="investigation-task" hidden></p>
+    <section data-view="welcome" class="stack" hidden>
+      <div><h1 id="welcome-heading" tabindex="-1">С какой базой работаем?</h1><p id="welcome-help" class="sub">Выберите базу, чтобы сохранить её адрес и продолжить в исходном чате.</p></div>
+      <p id="first-status" class="action-status" role="status" aria-live="polite">Читаю список баз 1С…</p>
+      <section class="picker stack" id="first-results" aria-label="Найденные базы 1С" hidden>
+        <label class="field"><span>Найти базу</span><input type="search" id="first-filter" aria-controls="first-candidates" placeholder="Название, сервер или Ref" autocomplete="off"></label>
+        <p class="note" id="first-count" role="status"></p>
+        <ul class="candidate-list" id="first-candidates" aria-label="Базы из стандартного стартера 1С" tabindex="0"></ul>
+      </section>
+      <div class="inline"><button type="button" id="first-manual">Добавить вручную</button><button type="button" id="first-advanced">Другой список или RAS</button><button type="button" id="first-no-base">Продолжить без известной ИБ</button><button type="button" id="welcome-to-catalogue" hidden>Мои базы</button></div>
+    </section>
+    <section data-view="first-card" class="stack" hidden>
+      <div><h1 id="first-base-name" tabindex="-1"></h1><p class="sub" id="first-base-address"></p></div>
+      <section class="box stack" aria-labelledby="first-base-saved">
+        <h2 id="first-base-saved">База сохранена для чата</h2>
+        <p id="first-card-help">Вернитесь в свой чат и опишите проблему своими словами.</p>
+        <dl id="first-base-sources"></dl>
+      </section>
+      <div class="inline"><button type="button" id="first-edit">Настройки источников</button><button type="button" id="first-to-catalogue">Мои базы</button></div>
+      <details id="named-reference-box" class="box" hidden>
+        <summary>Точная ссылка для чата</summary>
+        <label class="field"><span>Сохранённое подключение</span><textarea id="named-reference" rows="4" readonly></textarea></label>
+      </details>
+    </section>
+    <section data-view="catalogue" class="stack" hidden>
+      <div class="section-heading"><h1 id="catalogue-heading" tabindex="-1">Мои базы</h1><button type="button" id="catalogue-add">Добавить подключение</button></div>
+      <p id="catalogue-status" class="action-status" role="status" hidden></p>
+      <p id="catalogue-bound" class="note" hidden></p>
+      <div class="inline" id="catalogue-use-tools" hidden>
+        <button type="button" class="primary" id="catalogue-use" disabled>Использовать в обращении</button>
+        <span class="note" id="catalogue-selected" role="status"></span>
+      </div>
+      <label class="field" id="catalogue-search"><span>Найти подключение</span><input type="search" id="catalogue-filter" aria-controls="catalogue-list" placeholder="Название, сервер или Ref" autocomplete="off"></label>
+      <p class="note" id="catalogue-empty" role="status" hidden>По этому запросу нет подключений.</p>
+      <ul class="candidate-list" id="catalogue-list" aria-label="Сохранённые подключения"></ul>
+    </section>
     <section data-view="bases" class="stack">
       <div class="section-heading">
         <div><h1>Базы профиля</h1><p class="sub">Выберите базы, для которых хотите настроить источники.</p></div>
-        <button type="button" class="primary" id="to-sources" hidden>К источникам</button>
+        <div class="inline"><button type="button" id="editor-to-catalogue">Мои базы</button><button type="button" class="primary" id="to-sources" hidden>К источникам</button></div>
       </div>
       <label class="field"><span>Название профиля</span><input type="text" id="environment-name" maxlength="120" placeholder="Например, ERP Dev" autocomplete="off"></label>
       <section class="box stack" aria-labelledby="selected-bases-title">
@@ -190,13 +244,38 @@
       <p class="hint" id="save-status" role="status">Проверьте выбранные базы и адреса источников перед сохранением.</p>
       <footer><button type="button" data-back="sources">Вернуться к источникам</button><button type="button" class="primary" id="save-profile">Сохранить профиль</button><button type="button" class="primary" id="close-helper" hidden>Вернуться в чат</button></footer>
     </section>
-    <section data-view="observation" class="stack" hidden>
-      <div>
-        <h1>План наблюдения</h1>
-        <p class="sub">Выберите, что измерять и в каком окне. Сбор запускается отдельным действием из чата.</p>
-      </div>
+    <section id="portal-observation" data-view="observation" class="stack" hidden>
+      <h1>Замеры</h1>
+      <p id="observation-empty" class="box">План, ход наблюдения и сохранённые замеры появятся здесь, когда портал открыт из чата с выбранным расследованием.</p>
+      <div id="observation-content" class="stack" hidden>
+      <section class="box stack" aria-label="Обзор наблюдения">
+        <h2>План наблюдения</h2>
+        <strong id="obs-overview-operation"></strong>
+        <p id="obs-overview-window" class="note" hidden></p>
+        <p id="obs-overview-condition" class="note" hidden></p>
+        <p id="obs-overview-sources" class="note" hidden></p>
+        <p id="obs-overview-intervals" class="note" hidden></p>
+        <p id="obs-overview-retention" class="note" hidden></p>
+        <p id="obs-overview-state" role="status"></p>
+        <details id="obs-run-reference" hidden>
+          <summary>Ссылка на сохранённый результат</summary>
+          <code id="obs-result-id"></code>
+        </details>
+        <details>
+          <summary aria-label="Справка о запуске и состоянии наблюдения">? Запуск и состояние</summary>
+          <p class="note">Запустите согласованный план в текущем чате через CLI или MCP. Здесь можно проверить срок, состав источников и последний подтверждённый этап. Исполнитель продолжает чтение после закрытия помощника.</p>
+        </details>
+        <div class="inline">
+          <button type="button" class="primary" id="close-observation">Вернуться в чат</button>
+          <button type="button" id="refresh-observation">Обновить состояние</button>
+          <button type="button" id="open-timeline" aria-controls="observation-chart" hidden>Открыть хронологию</button>
+        </div>
+      </section>
       <p id="observation-notice" class="action-status" role="status" hidden></p>
-      <form id="observation-form" class="stack">
+      <p id="obs-save-status" class="action-status" role="status" hidden></p>
+      <details class="box" id="obs-editor">
+        <summary>Настройки плана</summary>
+        <form id="observation-form" class="stack">
         <fieldset class="box stack" id="observation-fields">
           <legend>Операция и данные</legend>
           <label class="field"><span>Операция</span><input id="obs-operation" type="text" maxlength="512" required></label>
@@ -232,15 +311,37 @@
               <label class="field"><span>Общее время сборщика ОС, секунды</span><input id="obs-seconds" type="number" value="300" min="1" max="604800" required></label>
               <label class="field"><span>Пауза между запусками, секунды</span><input id="obs-gap" type="number" value="0" min="0" max="86400" required></label>
               <label class="field"><span>Предельный объём, КиБ</span><input id="obs-kib" type="number" value="8192" min="16" max="65536" step="0.0009765625" required></label>
+              <label class="field"><span>Хранение после завершения, дни</span><input id="obs-retention" type="number" min="0" max="36500" step="1" aria-describedby="obs-retention-help">
+                <small id="obs-retention-help">Пустое поле оставляет срок без отдельной настройки. Ревизии нужны для открытия сохранённого эпизода.</small>
+              </label>
             </div>
           </details>
         </fieldset>
-        <p id="obs-save-status" class="action-status" role="status" hidden></p>
-        <footer>
-          <button type="button" id="close-observation">Вернуться в чат</button>
-          <button type="submit" class="primary" id="save-observation">Сохранить план</button>
-        </footer>
-      </form>
+          <footer><button type="submit" class="primary" id="save-observation">Сохранить план</button></footer>
+        </form>
+      </details>
+      <iframe id="observation-chart" class="portal-frame" title="Хронология сохранённого замера" sandbox="allow-scripts" hidden></iframe>
+      </div>
+    </section>
+    <section id="portal-knowledge" data-view="knowledge" class="stack" hidden>
+      <p id="knowledge-notice" class="action-status" role="status" hidden></p>
+      <iframe id="knowledge-library" class="portal-frame" title="Библиотека эксперта 1С" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" hidden></iframe>
+      <div id="knowledge-bundled" class="stack" hidden>
+        <h1>База знаний</h1>
+        <p id="knowledge-edition" class="note"></p>
+        <form id="knowledge-form" class="inline">
+          <label class="field"><span>Что найти</span><input id="knowledge-query" type="search" maxlength="500" required autocomplete="off" placeholder="Симптом, название операции или код ошибки"></label>
+          <button type="submit" class="primary">Найти</button>
+        </form>
+        <p class="note" id="knowledge-count" role="status"></p>
+        <ul class="candidate-list" id="knowledge-results" hidden></ul>
+        <article class="box stack" id="knowledge-card" hidden>
+          <h2 id="knowledge-title" tabindex="-1"></h2>
+          <p class="note" id="knowledge-card-state"></p>
+          <pre class="knowledge-body" id="knowledge-body"></pre>
+          <ul class="knowledge-links" id="knowledge-links"></ul>
+        </article>
+      </div>
     </section>
     <aside id="setup-utilities" class="utilities stack" aria-label="Диагностика и хранение">
       <details id="readiness-panel" class="box">
@@ -302,6 +403,10 @@
       'use strict';
       const root = document.getElementById('source-app');
       const q = selector => root.querySelector(selector);
+      const portalButtons = [...document.querySelectorAll('[data-portal]')];
+      const portalNonce = document.currentScript.nonce;
+      let activePanel = 'sources';
+      let knowledgeLoaded = false;
       const token = new URLSearchParams(location.hash.slice(1)).get('token') || '';
       const typeNames = {tj:'Технологический журнал', jr:'Нативный журнал регистрации', source:'Исходники 1С', sql:'SQL Server / PostgreSQL', rac:'Кластер 1С · RAS/RAC', os:'Метрики узлов Windows / Linux', client:'Клиентский сеанс 1С · Testpilot', apdex:'Готовые измерения APDEX'};
       const modeNames = {file:'файловая', server:'серверная', unknown:'тип пока неизвестен'};
@@ -312,6 +417,16 @@
       let investigation = null;
       let sourceHelp = null;
       let profileEtag = null;
+      let editableSnapshot = null;
+      let editableBases = [];
+      let catalogueView = null;
+      const chosenConnections = new Map();
+      let bindingReview = null;
+      let namedSelection = null;
+      let namedReference = null;
+      let namedPlan = null;
+      let namedStarterKey = null;
+      let legacyEditor = null;
       let readinessState = null;
       let readinessLoading = false;
       let editingReady = false;
@@ -321,7 +436,7 @@
         'starter-path', 'ras-endpoint', 'rac-executable', 'rac-container',
         'manual-name', 'manual-mode', 'manual-connection'
       ];
-      const discoveryPreview = {starter:null, ras:null};
+      const discoveryPreview = {first:null, starter:null, ras:null};
       const rasFeedback = new Map();
       const sourceChecks = new Map();
       const profileBaseLimit = 100;
@@ -370,7 +485,7 @@
       }
       function message(text, error=false) { noticeAt(q('#notice'), text, error); }
       function syncDraftButtons() {
-        q('#draft-tools').hidden = !editingReady || Boolean(saved);
+        q('#draft-tools').hidden = activePanel !== 'sources' || !editingReady || Boolean(saved) || Boolean(namedSelection) || ['welcome','first-card','catalogue'].includes(step);
         q('#save-draft').disabled = busy || !draftDirty;
         q('#resume-draft').hidden = draftInfo?.status !== 'available' || draftDirty;
         q('#resume-draft').disabled = busy;
@@ -416,7 +531,7 @@
       }
       function markChanged() {
         markDraftDirty();
-        saved=null;preparedProfile=null;preparedImpact=null;matches=[];sourceSuggestions=[];
+        saved=null;preparedProfile=null;preparedImpact=null;namedPlan=null;matches=[];sourceSuggestions=[];
         fileJournalResults=[];fileTjResults=[];previousFileChecks.clear();q('#file-jr-results').replaceChildren();q('#file-tj-results').replaceChildren();q('#preflight-results').replaceChildren();
         q('#registration-panel').hidden=true;q('#source-suggestions').replaceChildren();message('');
         sourceChecks.clear();
@@ -424,14 +539,14 @@
       }
       function showChatTask() {
         const task = q('#investigation-task');
-        task.hidden = !investigation;
+        task.hidden = !investigation || activePanel === 'knowledge';
         task.textContent = investigation ? 'Из чата: ' + investigation.task : '';
       }
       async function api(route, data) {
         if (!token) throw new Error('Откройте актуальную ссылку init из текущего чата. В этой вкладке нет ключа доступа.');
         const options = {method:data === undefined ? 'GET' : 'POST', cache:'no-store', credentials:'omit', headers:{Authorization:'Bearer ' + token}};
         if (data !== undefined) { options.headers['Content-Type'] = 'application/json'; options.body = JSON.stringify(data); }
-        if(['/api/profile','/api/profile-compose','/api/profile-draft','/api/source-check','/api/observation-settings'].includes(route) && data!==undefined){
+        if(['/api/profile','/api/first-starter','/api/profile-compose','/api/profile-draft','/api/source-check','/api/observation-settings'].includes(route) && data!==undefined){
           if(profileEtag===null)throw new Error('Сначала загрузите профиль в актуальном окне init. Сохранение без ревизии не выполняется.');
           options.headers['If-Match']=profileEtag;
         }
@@ -440,16 +555,17 @@
         catch (_error) { throw new Error('Помощник недоступен или время его работы истекло. Повторите init в текущем чате.'); }
         const body = await response.json();
         if (!response.ok) throw new Error(body.error || 'Не удалось выполнить действие.');
-        if(route==='/api/profile'){
+        if(route==='/api/profile' || (route==='/api/first-starter' && data!==undefined && body.profile)){
           const tag=response.headers.get('ETag');
           if(!/^"profile-(0|[1-9][0-9]{0,9})"$/.test(tag || ''))throw new Error('Не получена ревизия профиля. Повторите init в текущем чате; сохранение не запущено.');
           profileEtag=tag;
         }
         return body;
       }
+      const catalogueEdit = data => api('/api/catalogue-editor', data);
       async function perform(action, feedback=q('#notice')) {
         if (busy) return;
-        busy = true; const locked=[...root.querySelectorAll('button,input,select,textarea')].map(node=>[node,node.disabled]);locked.forEach(([node])=>{node.disabled=true;});
+        busy = true; const locked=[...portalButtons,...root.querySelectorAll('button,input,select,textarea')].map(node=>[node,node.disabled]);locked.forEach(([node])=>{node.disabled=true;});
         try { await action(); }
         catch (error) { noticeAt(feedback, error.message, true); }
         finally { busy = false; locked.forEach(([node,disabled])=>{node.disabled=disabled;}); syncDemoButton(); syncDraftButtons(); syncObservationForm(); }
@@ -756,7 +872,10 @@
         const sourceIds=new Set(view.sources.map(source=>source.id));
         const request={view,draft_profile:editorProfile,connection_edits:connectionEdits,connection_bindings:Object.fromEntries(Object.entries(bindingOverrides).filter(([id])=>sourceIds.has(id))),base_registrations:Object.fromEntries(Object.entries(baseRegistrations).filter(([id])=>selected.has(id))),discovery_resources:discoveryResources};
         if(baseMerge)request.base_merge=baseMerge;if(decisions)request.registration_decisions=decisions;
-        const result=await api('/api/profile-compose',request);
+        const result = namedSelection
+          ? await catalogueEdit({action:'preview',selection:namedSelection,edit:request})
+          : await api('/api/profile-compose', request);
+        namedPlan = namedSelection && !selectionOnly ? {plan:result.plan,plan_sha256:result.plan_sha256} : null;
         if (baseMerge || decisions) markDraftDirty();
         if(baseMerge)applyBaseMerge(baseMerge,result.profile);
         preparedProfile=selectionOnly?null:result.profile;preparedImpact=result.impact;mergeEditor(result.profile);connectionEdits={};sourceIds.forEach(id=>delete bindingOverrides[id]);discoveryResources={nodes:[],clusters:[],connections:[]};
@@ -809,6 +928,7 @@
         return ref ? (ref[1] ?? ref[2]).trim().replaceAll('""', '"') : base.name;
       }
       function renderDiscovery(kind, resetScroll=false) {
+        const first = kind === 'first';
         const found = discoveryPreview[kind];
         const results = q('#' + kind + '-results');
         results.hidden = !found?.bases.length;
@@ -832,14 +952,21 @@
           const content = element('div');
           const name = displayBaseName(base);
           content.append(element('strong', name), element('p', base.connection || modeNames[base.mode], 'note'));
-          const chosen = selected.has(base.id);
-          const choose = element('button', chosen ? 'В профиле' : 'Выбрать');
+          const chosen = !first && selected.has(base.id);
+          let verb = 'Выбрать';
+          if (first) verb = namedSelection ? 'Сохранить' : 'Выбрать для чата';
+          const choose = element('button', chosen ? 'В профиле' : verb);
           choose.type = 'button';
           choose.disabled = chosen;
-          choose.setAttribute('aria-label', (chosen ? 'В профиле: ' : 'Выбрать ') + name);
+          choose.setAttribute('aria-label', (chosen ? 'В профиле: ' : verb + ' ') + name +
+            (base.connection ? ' · ' + base.connection : ''));
           choose.addEventListener('click', () => {
-            if (busy || selected.has(base.id)) return;
             const status = q('#' + kind + '-status');
+            if (first) {
+              perform(() => selectFirstBase(base), status);
+              return;
+            }
+            if (busy || chosen) return;
             if (selected.size >= profileBaseLimit) {
               noticeAt(status, 'В профиле уже 100 баз. Уберите одну, чтобы добавить другую.', true);
               return;
@@ -1155,6 +1282,7 @@
               'Идентификаторов планов ' + observation.plan_id_count + '. Для текста планов нужен отдельный источник.');
           }
         }
+        if (result.comparison) parts.push(...result.comparison.messages);
         noticeAt(box, parts.join('. '), ['unavailable','access_denied','not_found','check_unavailable','client_endpoint_unavailable','client_build_changed'].includes(result.status));
       }
       const sqlCheckChoices = {
@@ -1211,8 +1339,11 @@
             request.window = {...period};
           }
           const checkKey = key();
+          if (sourceChecks.has(checkKey)) request.previous_check = sourceChecks.get(checkKey);
           noticeAt(box, 'Проверяю выбранный источник…');
-          const result = await api('/api/source-check', request);
+          const result = namedSelection
+            ? await catalogueEdit({action:'check',selection:namedSelection,check:request})
+            : await api('/api/source-check', request);
           sourceChecks.set(checkKey, result);
           showResult();
         }, box));
@@ -1412,9 +1543,132 @@
         title.focus();
       }
       function renderStep() {
-        root.querySelectorAll('[data-view]').forEach(node => { node.hidden = node.dataset.view !== step; });
+        const sources = activePanel === 'sources';
+        const view = sources ? step : activePanel;
+        q('.steps').hidden = !sources || ['welcome', 'first-card', 'catalogue'].includes(step);
+        q('#setup-utilities').hidden = !sources;
+        root.classList.toggle('portal-wide', !sources);
+        showChatTask();
+        syncDraftButtons();
+        q('#observation-empty').hidden = Boolean(investigation);
+        q('#observation-content').hidden = !investigation;
+        for (const button of portalButtons) {
+          if (button.dataset.portal === activePanel) button.setAttribute('aria-current', 'page');
+          else button.removeAttribute('aria-current');
+        }
+        root.querySelectorAll('[data-view]').forEach(node => { node.hidden = node.dataset.view !== view; });
         root.querySelectorAll('[data-step]').forEach(button => { if (button.dataset.step === step) button.setAttribute('aria-current','step'); else button.removeAttribute('aria-current'); });
       }
+
+      async function openKnowledge() {
+        if (knowledgeLoaded) return;
+        const notice = q('#knowledge-notice');
+        noticeAt(notice, 'Открываю базу знаний…');
+        const library = await api('/api/knowledge');
+        if (library.mode === 'archive') {
+          const frame = q('#knowledge-library');
+          frame.src = library.url;
+          frame.hidden = false;
+          noticeAt(notice, '');
+        } else {
+          q('#knowledge-edition').textContent = 'Комплектные карточки · ' + library.cards + ' · редакция ' + library.revision;
+          q('#knowledge-bundled').hidden = false;
+          noticeAt(notice, library.archive_unavailable ? 'Архив полной библиотеки недоступен. Проверьте путь к ZIP.' : '', library.archive_unavailable);
+        }
+        knowledgeLoaded = true;
+      }
+
+      const knowledgeStatus = {
+        draft:'Черновик', reviewed:'Рецензировано', validated_in_lab:'Проверено в лаборатории',
+        validated_in_production:'Проверено в эксплуатации', deprecated:'Устарело'
+      };
+      async function showKnowledgeCard(cardId, digest) {
+        const card = await api('/api/knowledge/card', {id:cardId,digest});
+        q('#knowledge-title').textContent = card.title;
+        q('#knowledge-card-state').textContent = [knowledgeStatus[card.status] || card.status,
+          card.review_required ? 'Требуется пересмотр' : ''].filter(Boolean).join(' · ');
+        q('#knowledge-body').textContent = card.body;
+        const links = q('#knowledge-links');
+        links.replaceChildren();
+        for (const source of card.sources) {
+          if (!/^https?:\/\//i.test(source.url || '')) continue;
+          const link = element('a', source.publisher || source.url);
+          link.href = source.url;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          const item = element('li');
+          item.append(link);
+          links.append(item);
+        }
+        q('#knowledge-card').hidden = false;
+        q('#knowledge-title').focus();
+      }
+
+      q('#knowledge-form').addEventListener('submit', event => {
+        event.preventDefault();
+        const query = q('#knowledge-query').value.trim();
+        if (!query) return;
+        const feedback = q('#knowledge-count');
+        perform(async () => {
+          q('#knowledge-card').hidden = true;
+          noticeAt(feedback, 'Ищу карточки…');
+          const result = await api('/api/knowledge/search', {query});
+          const list = q('#knowledge-results');
+          list.replaceChildren();
+          for (const card of result.cards) {
+            const item = element('li', undefined, 'candidate');
+            const details = element('div');
+            details.append(element('strong', card.title), element('p', knowledgeStatus[card.status] || card.status, 'note'));
+            const button = element('button', 'Открыть карточку');
+            button.type = 'button';
+            button.addEventListener('click', () => perform(() => showKnowledgeCard(card.id, result.digest), feedback));
+            item.append(details, button);
+            list.append(item);
+          }
+          list.hidden = !result.cards.length;
+          noticeAt(feedback, result.total ? 'Найдено карточек ' + result.total : 'Совпадений нет.');
+        }, feedback);
+      });
+
+      for (const button of portalButtons) {
+        button.addEventListener('click', () => {
+          if (busy) return;
+          activePanel = button.dataset.portal;
+          renderStep();
+          if (activePanel === 'knowledge') {
+            void perform(openKnowledge, q('#knowledge-notice'));
+          } else if (activePanel === 'observation' && investigation) {
+            void perform(refreshObservation, q('#observation-notice'));
+          }
+        });
+      }
+      function openBaseSettings(field) {
+        step = 'bases';
+        renderStep();
+        if (field) {
+          field.closest('details').open = true;
+          field.focus();
+        }
+      }
+      q('#first-manual').addEventListener('click', () => openBaseSettings(q('#manual-name')));
+      q('#first-advanced').addEventListener('click', () => openBaseSettings(q('#starter-path')));
+      q('#first-no-base').addEventListener('click', () => q('#sources-without-base').click());
+      for (const id of ['first-to-catalogue', 'editor-to-catalogue', 'welcome-to-catalogue']) {
+        q('#' + id).addEventListener('click', () => perform(async () => openCatalogue(await api('/api/profile-catalogue'))));
+      }
+      q('#catalogue-add').addEventListener('click', () => perform(async () => {
+        noticeAt(q('#catalogue-status'), 'Читаю список баз…');
+        await openNamedEditor(catalogueView);
+      }, q('#catalogue-status')));
+      q('#first-edit').addEventListener('click', () => perform(async () => {
+        if (namedReference) {
+          await openNamedEditor(await api('/api/profile-catalogue'), namedReference);
+          return;
+        }
+        step = 'sources';
+        renderSources();
+        renderStep();
+      }));
       q('#environment-name').addEventListener('input', event => { state.name = event.target.value; markChanged(); });
       function renderManualMode() {
         const mode = q('#manual-mode').value;
@@ -1441,12 +1695,16 @@
         const base = {id:nextId('manual'), name, mode:q('#manual-mode').value, connection:q('#manual-connection').value.trim()};
         state.bases.push(base);
         selected.add(base.id);
+        if (namedSelection && selected.size === 1 && !state.name.trim()) {
+          state.name = displayBaseName(base);
+          q('#environment-name').value = state.name;
+        }
         q('#manual-name').value = '';
         q('#manual-connection').value = '';
         renderBases();
         noticeAt(status, 'Выбрана база ' + name + '.');
       });
-      for (const kind of ['starter','ras']) {
+      for (const kind of ['first','starter','ras']) {
         q('#' + kind + '-filter').addEventListener('input', () => renderDiscovery(kind, true));
       }
       q('#starter-path').addEventListener('input', () => {
@@ -1580,7 +1838,15 @@
           return;
         }
         noticeAt(q('#save-status'), 'Сохраняю профиль…');
+        if (namedSelection) {
+          const result = await catalogueEdit({action:'save',...namedPlan});
+          closeNamedEditor();
+          showNamedCard(result.editor.view, result.reference);
+          return;
+        }
         saved = await api('/api/profile', preparedProfile);
+        editableSnapshot = saved;
+        editableBases = structuredClone(selectedBases());
         editorProfile = saved;
         draftInfo = null;
         draftDirty = false;
@@ -1626,13 +1892,66 @@
       q('#material-next').addEventListener('click', () => storageAction(() =>
         loadMaterials(materialCategory, materials.next_offset, materials.head_revision)));
       let observationEditable = false;
+      let observationRevision = null;
+      let observationRun = null;
       function syncObservationForm() {
         q('#observation-fields').disabled = !observationEditable || busy;
         q('#save-observation').hidden = !observationEditable;
         q('#save-observation').disabled = busy;
       }
+      function observationSourceLabel(source) {
+        const title = ({sqlserver:'SQL Server',postgresql:'PostgreSQL'})[source.engine] || typeNames[source.type];
+        return [title, source.base_names.join(', '), source.node].filter(Boolean).join(' · ');
+      }
+      function renderObservationOverview(data) {
+        const plan = data.plan, run = data.run || {};
+        const dates = value => String(value || '').replace('T', ' ');
+        const show = (selector, value) => {
+          q(selector).textContent = value || '';
+          q(selector).hidden = !value;
+        };
+        const columns = data.sources.filter(row => plan?.sources.includes(row.id));
+        const title = plan?.operations?.[0] || data.operation;
+        show('#obs-overview-operation', title || (plan ? 'Расследование ' + investigation.investigation_id : 'План ещё не сохранён'));
+        show('#obs-overview-window', plan?.start && plan?.end ? dates(plan.start) + ' — ' + dates(plan.end) : '');
+        show('#obs-overview-condition', plan?.measurement?.start_condition);
+        show('#obs-overview-sources', columns.map(observationSourceLabel).join(' / '));
+        const intervals = run.investigation_revision === data.investigation_revision ? run.intervals : null;
+        show('#obs-overview-intervals', intervals ?
+          'До события ' + intervals.before_seconds + ' с · после события ' + intervals.after_seconds + ' с · шаг чтения ' + intervals.step_seconds + ' с' : '');
+        const keep = run.investigation_revision === data.investigation_revision ? run.retention?.retain_until : null;
+        const retention = keep ? 'Хранение до ' + dates(keep) :
+          Number.isInteger(plan?.retention_days) ? 'Хранение после завершения ' + plan.retention_days + ' дн.' : '';
+        show('#obs-overview-retention', retention);
+        const labels = {not_started:'Сбор ещё не запущен', scheduled:'Запуск принят. Ожидается начало окна',
+          starting:'Исполнитель запускается', awaiting_event:'Ожидается событие', after_event:'Собираются данные после события',
+          interrupted:'Исполнитель прерван. Контрольная точка сохранена', ownership_unverified:'Состояние процесса требует проверки',
+          completed:'Наблюдение завершено', expired:'Срок наблюдения истёк', cancellation_requested:'Запрошена остановка',
+          cancelled:'Наблюдение остановлено', byte_limit:'Достигнут предел чтения', checkpoint_limit:'Достигнут предел контрольных точек',
+          storage_limit:'Достигнут предел хранения', prepared:'Запуск подготовлен'};
+        const sourceFlags = {missing:'Источник отсутствует', access_denied:'Отказ доступа к источнику', unavailable:'Источник недоступен'};
+        const parts = [labels[run.status] || labels.not_started];
+        if (run.investigation_revision) parts.push('Ревизия запуска ' + run.investigation_revision);
+        if (run.last_observed_at) parts.push('Последнее наблюдение ' + dates(run.last_observed_at));
+        if (run.planned_captures) parts.push('Проверено снимков ' + run.checked_captures + ' из ' + run.planned_captures);
+        if (sourceFlags[run.source_state]) parts.push(sourceFlags[run.source_state]);
+        show('#obs-overview-state', parts.join(' · '));
+        const runId = run.result_reference?.run_id || null;
+        if (runId !== observationRun) {
+          const chart = q('#observation-chart');
+          chart.hidden = true;
+          chart.removeAttribute('srcdoc');
+          observationRun = runId;
+        }
+        q('#open-timeline').hidden = !runId;
+        q('#obs-run-reference').hidden = !runId;
+        q('#obs-result-id').textContent = runId || '';
+      }
       function renderObservationSettings(data) {
+        observationRevision = data.investigation_revision;
         observationEditable = data.can_save;
+        renderObservationOverview(data);
+        q('#obs-editor').open = !data.plan;
         const plan = data.plan, options = plan?.measurement || {}, budget = plan?.collection_budget || {};
         const values = {
           operation:plan?.operations?.[0] || data.operation,
@@ -1640,7 +1959,8 @@
           start:plan?.start, end:plan?.end, owner:plan?.responsible, verification:plan?.verification,
           target:options.target_seconds, score:options.target_score, method:options.methodology_revision, 'target-reason':options.target_reason,
           runs:budget.max_runs ?? 1, seconds:budget.max_seconds ?? Math.min(300, plan?.duration_seconds ?? 300),
-          gap:budget.min_gap_seconds ?? 0, kib:plan?.max_bytes ? plan.max_bytes / 1024 : 8192
+          gap:budget.min_gap_seconds ?? 0, kib:plan?.max_bytes ? plan.max_bytes / 1024 : 8192,
+          retention:plan?.retention_days
         };
         for (const [key, value] of Object.entries(values)) q('#obs-' + key).value = value ?? '';
         const sources = q('#obs-sources');
@@ -1654,11 +1974,11 @@
           const run = source.collector;
           const suffix = run ? ' · ' + run.role + ' · ' + run.duration_seconds + ' с, шаг ' + run.interval_seconds +
             ' с · ' + ({local:'локально', winrm:'WinRM', ssh:'SSH'}[run.transport] || run.transport) : '';
-          label.append(checkbox, element('span',typeNames[source.type] + ' · ' + source.base_names.join(', ') + suffix));
+          label.append(checkbox, element('span',observationSourceLabel(source) + suffix));
           sources.append(label);
         }
         noticeAt(q('#observation-notice'), !data.sources.length
-          ? 'Сначала сохраните источники для этого расследования. Откройте настройку источников из текущего чата.'
+          ? 'Сохраните источники для этого расследования на вкладке «Подключения».'
           : data.can_save ? '' : 'Действующий план открыт для просмотра. Состояние запуска сверяйте в текущем чате.');
         syncObservationForm();
       }
@@ -1676,7 +1996,8 @@
           sources:[...q('#obs-sources').querySelectorAll('input:checked')].map(input => input.value),
           responsible:value('owner'), verification:value('verification'), max_bytes:Number(value('kib')) * 1024,
           collection_budget:{max_runs:Number(value('runs')), max_seconds:Number(value('seconds')), min_gap_seconds:Number(value('gap'))},
-          measurement
+          measurement,
+          ...(value('retention') ? {retention_days:Number(value('retention'))} : {})
         };
       }
       const observationStatus = q('#obs-save-status');
@@ -1687,56 +2008,329 @@
         perform(async () => {
           noticeAt(observationStatus, 'Сохраняю план…');
           const data = await api('/api/observation-settings', {
-            expected_investigation_revision:investigation.revision, form
+            expected_investigation_revision:observationRevision, form
           });
           investigation.revision = data.investigation_revision;
           renderObservationSettings(data);
           noticeAt(observationStatus, 'План сохранён в ревизии ' + data.investigation_revision + '. Вернитесь в текущий чат.');
         }, observationStatus);
       });
+      async function refreshObservation() {
+        const latest = await api('/api/observation-settings');
+        if (latest.investigation_revision === investigation.revision && observationRevision !== latest.investigation_revision) {
+          renderObservationSettings(latest);
+          return;
+        }
+        renderObservationOverview(latest);
+        observationEditable = latest.can_save && latest.investigation_revision === observationRevision;
+        if (latest.investigation_revision !== investigation.revision) {
+          noticeAt(q('#observation-notice'), 'Расследование обновлено в чате. Для правки плана откройте его актуальную ревизию.');
+        }
+        syncObservationForm();
+      }
+      q('#refresh-observation').addEventListener('click', () => perform(refreshObservation, q('#observation-notice')));
+      q('#open-timeline').addEventListener('click', () => perform(async () => {
+        if (!observationRun) return;
+        const timeline = await api('/api/observation-timeline', {run_id:observationRun});
+        const chart = q('#observation-chart');
+        chart.srcdoc = timeline.html.replaceAll('__PORTAL_FRAME_NONCE__', portalNonce);
+        chart.hidden = false;
+        chart.scrollIntoView({block:'start'});
+      }, q('#observation-notice')));
       q('#close-observation').addEventListener('click', () => {
         window.close();
         noticeAt(observationStatus, 'Вернитесь в текущий чат. Вкладку можно закрыть.');
       });
+      function adoptProfile(profile, view) {
+        editorProfile = profile;
+        state = view;
+        selected = new Set(state.bases.map(base => base.id));
+        q('#environment-name').value = state.name;
+        const rasConnections = editorProfile?.connections.filter(item => item.kind === 'rac') || [];
+        if (rasConnections.length === 1) {
+          const connection = rasConnections[0];
+          q('#ras-endpoint').value = connection.address;
+          q('#rac-executable').value = connection.settings.executable || 'rac';
+          q('#ras-container').value = connection.settings.docker_container || '';
+        }
+      }
+      async function openNamedEditor(catalogue, reference=null) {
+        const opened = await catalogueEdit({action:'inspect',space_id:catalogue.space_id,
+          catalogue_revision:catalogue.catalogue_revision,reference});
+        legacyEditor = {form:structuredClone({...draftForm(),step:'bases'}),dirty:draftDirty};
+        markChanged();
+        namedSelection = opened.selection;
+        namedStarterKey = opened.starter_key;
+        baseRegistrations = {};
+        priorBaseLabels = {};
+        starterDefaults = {};
+        connectionEdits = {};
+        bindingOverrides = {};
+        discoveryResources = {nodes:[],clusters:[],connections:[]};
+        journalDrafts = {};
+        rasFeedback.clear();
+        q('#ras-endpoint').value = '';
+        q('#rac-executable').value = 'rac';
+        q('#rac-container').value = '';
+        q('#ras-cluster-choice').hidden = true;
+        q('#manual-name').value = '';
+        q('#manual-mode').value = 'unknown';
+        q('#manual-connection').value = '';
+        renderManualMode();
+        for (const kind of ['first','starter','ras']) {
+          showDiscovery(kind, null);
+          noticeAt(q('#' + kind + '-status'), '');
+        }
+        adoptProfile(opened.editor?.profile || null,
+          opened.editor?.view || {schema_version:1,name:'',bases:[],sources:[]});
+        renderBases();
+        if (reference) {
+          openBaseSettings();
+          requestAnimationFrame(() => q('#environment-name').focus());
+          return;
+        }
+        q('#welcome-heading').textContent = 'Добавить подключение';
+        q('#welcome-help').textContent = 'Выберите базу из списка. Её адрес сохранится в каталоге.';
+        q('#welcome-to-catalogue').hidden = false;
+        step = 'welcome';
+        renderStep();
+        if (opened.starter.status === 'available') showDiscovery('first', opened.starter);
+        else {
+          noticeAt(q('#first-status'), opened.starter.message);
+          q('#welcome-heading').focus();
+        }
+      }
+      function closeNamedEditor() {
+        if (!legacyEditor) return;
+        const {form,dirty} = legacyEditor;
+        legacyEditor = null;
+        namedSelection = null;
+        namedStarterKey = null;
+        q('#welcome-heading').textContent = 'С какой базой работаем?';
+        q('#welcome-help').textContent = 'Выберите базу, чтобы сохранить её адрес и продолжить в исходном чате.';
+        q('#welcome-to-catalogue').hidden = true;
+        for (const kind of ['first','starter','ras']) showDiscovery(kind, null);
+        q('#ras-cluster-choice').hidden = true;
+        restoreDraft(form);
+        draftDirty = dirty;
+      }
+      function showNamedCard(view, reference) {
+        const base = view.bases.length === 1 ? view.bases[0] :
+          {name:view.name,connection:view.bases.map(item => item.name).join(', '),mode:'unknown'};
+        showSavedCard(view, base, reference);
+      }
+      function showSavedCard(view, base, reference=null) {
+        namedReference = reference;
+        q('#first-base-name').textContent = displayBaseName(base);
+        q('#first-base-address').textContent = base.connection || modeNames[base.mode];
+        q('#first-base-saved').textContent = investigation && !reference ? 'База сохранена для чата' : 'Подключение сохранено';
+        q('#first-card-help').hidden = Boolean(reference);
+        q('#named-reference-box').hidden = !reference;
+        q('#named-reference-box').open = false;
+        q('#named-reference').value = reference ? JSON.stringify(reference, null, 2) : '';
+        const sources = q('#first-base-sources');
+        sources.replaceChildren();
+        for (const source of view.sources) {
+          sources.append(element('dt', typeNames[source.type] || source.type), element('dd', 'Требует проверки'));
+        }
+        if (!view.sources.length) {
+          sources.append(element('dt', 'Источники'), element('dd', 'Требуют настройки'));
+        }
+        step = 'first-card';
+        renderStep();
+        q('#first-base-name').focus();
+      }
+      function filterCatalogue() {
+        const terms = q('#catalogue-filter').value.trim().toLocaleLowerCase('ru').split(/\s+/).filter(Boolean);
+        const rows = q('#catalogue-list').children;
+        let found = false;
+        for (const row of rows) {
+          row.hidden = !terms.every(term => row.dataset.search.includes(term));
+          found = found || !row.hidden;
+        }
+        q('#catalogue-empty').hidden = !rows.length || found;
+      }
+      q('#catalogue-filter').addEventListener('input', filterCatalogue);
+      function syncCatalogueChoice() {
+        const count = chosenConnections.size;
+        q('#catalogue-use').disabled = count === 0;
+        q('#catalogue-selected').textContent = count ? 'Выбрано ' + count : 'Выберите подключения из списка';
+      }
+      q('#catalogue-use').addEventListener('click', () => perform(async () => {
+        const status = q('#catalogue-status');
+        noticeAt(status, 'Связываю выбранные подключения…');
+        if (!bindingReview) {
+          const review = await api('/api/profile-catalogue', {action:'bind-preview',
+            expected_revision:investigation.revision,references:[...chosenConnections.values()]});
+          bindingReview = {plan:review.plan,plan_sha256:review.plan_sha256};
+        }
+        const applied = await api('/api/profile-catalogue', {action:'bind-apply',...bindingReview});
+        noticeAt(status, 'Подключения сохранены в ревизии ' + applied.investigation_revision + '.');
+        const [current, profile, listing] = await Promise.all([
+          api('/api/context'), api('/api/profile'), api('/api/profile-catalogue')
+        ]);
+        investigation = current;
+        editableSnapshot = profile;
+        catalogueView = listing;
+        draftInfo = null;
+        draftDirty = false;
+        openCatalogue(listing);
+        noticeAt(status, 'Подключения сохранены в ревизии ' + applied.investigation_revision + '. Вернитесь в текущий чат.');
+      }, q('#catalogue-status')).then(syncCatalogueChoice));
+      function openCatalogue(catalogue, {focusHeading = true} = {}) {
+        closeNamedEditor();
+        catalogueView = catalogue;
+        namedReference = null;
+        chosenConnections.clear();
+        bindingReview = null;
+        const pinned = investigation?.named_connections || [];
+        q('#catalogue-bound').hidden = !pinned.length;
+        q('#catalogue-bound').textContent = pinned.length
+          ? 'В обращении ' + pinned.map(row => row.name + ' · ревизия ' + row.reference.profile_revision).join(', ')
+          : '';
+        q('#catalogue-use-tools').hidden = !(investigation && catalogue.connections.length);
+        syncCatalogueChoice();
+        const list = q('#catalogue-list');
+        const status = q('#catalogue-status');
+        const items = [];
+        if (editableSnapshot && !pinned.length) {
+          items.push({name:editableSnapshot.name,bases:editableBases,open:() => {
+            openBaseSettings();
+            q('#environment-name').focus();
+          }});
+        }
+        for (const entry of catalogue.connections) {
+          items.push({...entry,open:() => perform(async () => {
+            const opened = await api('/api/profile-catalogue', {reference:entry.reference});
+            showNamedCard(opened.view, entry.reference);
+          }, status)});
+        }
+        list.replaceChildren();
+        for (const item of items) {
+          const row = element('li', undefined, 'candidate');
+          const summary = element('div');
+          const address = item.bases.map(base => {
+            const name = displayBaseName(base);
+            const location = base.connection || modeNames[base.mode];
+            return name === item.name ? location : name + ' · ' + location;
+          }).join(' / ');
+          summary.append(element('strong', item.name), element('p', address, 'note'));
+          row.dataset.search = (item.name + ' ' + address).toLocaleLowerCase('ru');
+          const button = element('button', 'Открыть карточку');
+          button.type = 'button';
+          button.setAttribute('aria-label', 'Открыть карточку ' + item.name + ' · ' + address);
+          button.addEventListener('click', item.open);
+          if (investigation && item.reference) {
+            const choose = element('input');
+            choose.type = 'checkbox';
+            choose.dataset.connection = item.reference.connection_id;
+            choose.setAttribute('aria-label', 'Выбрать для обращения ' + item.name + ' · ' + address);
+            choose.addEventListener('change', () => {
+              if (choose.checked) chosenConnections.set(item.reference.connection_id, item.reference);
+              else chosenConnections.delete(item.reference.connection_id);
+              bindingReview = null;
+              syncCatalogueChoice();
+            });
+            row.append(choose);
+          }
+          row.append(summary, button);
+          list.append(row);
+        }
+        list.hidden = !items.length;
+        q('#catalogue-search').hidden = !items.length;
+        q('#catalogue-filter').value = '';
+        filterCatalogue();
+        noticeAt(status, items.length ? '' : 'Сохранённых подключений пока нет.');
+        step = 'catalogue';
+        renderStep();
+        if (focusHeading) q('#catalogue-heading').focus();
+      }
+      async function selectFirstBase(base) {
+        const status = q('#first-status');
+        noticeAt(status, 'Сохраняю выбранную базу…');
+        if (namedSelection) {
+          const result = await catalogueEdit({action:'select',starter_key:namedStarterKey,base_id:base.id});
+          closeNamedEditor();
+          showNamedCard(result.editor.view, result.reference);
+          return;
+        }
+        const result = await api('/api/first-starter', {
+          base_id:base.id, expected_investigation_revision:investigation?.revision ?? null
+        });
+        if (result.status !== 'saved') {
+          throw new Error('Профиль сохранён. Уточните статус привязки в исходном чате перед повтором.');
+        }
+        editableSnapshot = result.profile;
+        editableBases = structuredClone(result.editor_view.bases);
+        if (investigation) {
+          investigation.revision = result.investigation_revision;
+          investigation.profile_revision = result.profile_revision;
+        }
+        adoptProfile(result.profile, result.editor_view);
+        draftInfo = null;
+        draftDirty = false;
+        renderBases();
+        showSavedCard(result.editor_view, base);
+      }
+      async function readFirstStarter() {
+        const status = q('#first-status');
+        try {
+          for (let attempt = 0; attempt < 24 && step === 'welcome'; attempt++) {
+            const found = await api('/api/first-starter');
+            if (found.status !== 'checking') {
+              if (step !== 'welcome') return;
+              if (found.status === 'available') showDiscovery('first', found);
+              else noticeAt(status, found.message || 'Откройте актуальное подключение в новом окне.');
+              return;
+            }
+            await new Promise(resolve => setTimeout(resolve, 200));
+          }
+          if (step === 'welcome') noticeAt(status, 'Список пока недоступен. Можно добавить базу вручную.');
+        } catch (error) {
+          if (step === 'welcome') noticeAt(status, error.message, true);
+        }
+      }
+
+      step = 'welcome';
       renderBases(); renderStep();
       perform(async () => {
         const [context, profile] = await Promise.all([api('/api/context'), api('/api/profile')]);
         investigation = context;
         showChatTask();
         if (context?.section === 'observation') {
-          step = 'observation';
-          q('.steps').hidden = true;
-          q('#setup-utilities').hidden = true;
+          activePanel = 'observation';
           renderStep();
-          renderObservationSettings(await api('/api/observation-settings'));
-          return;
+          try { await refreshObservation(); }
+          catch (error) { noticeAt(q('#observation-notice'), error.message, true); }
         }
-        const [help, starterLocation] = await Promise.all([api('/api/source-help'), api('/api/starter-location')]);
+        const [help, starterLocation, catalogue] = await Promise.all([
+          api('/api/source-help'), api('/api/starter-location'), api('/api/profile-catalogue').catch(error => {
+            message(error.message);
+            return {connections:[]};
+          })
+        ]);
         sourceHelp = help;
         if (starterLocation.path && !q('#starter-path').value) q('#starter-path').value = starterLocation.path;
         if (profile) {
           const opened = await api('/api/profile-editor', {profile});
-          editorProfile = opened.profile;
-          state = opened.view;
-          selected = new Set(state.bases.map(base => base.id));
-          q('#environment-name').value = state.name;
-          const rasConnections = editorProfile.connections.filter(item => item.kind === 'rac');
-          if (rasConnections.length === 1) {
-            const connection = rasConnections[0];
-            q('#ras-endpoint').value = connection.address;
-            q('#rac-executable').value = connection.settings.executable || 'rac';
-            q('#rac-container').value = connection.settings.docker_container || '';
-          }
-        } else {
-          q('#starter-panel').open = true;
+          editableSnapshot = profile;
+          adoptProfile(opened.profile, opened.view);
+          editableBases = structuredClone(opened.view.bases);
         }
         renderBases();
         editingReady = true;
         try {
           draftInfo = await api('/api/profile-draft');
+          if (draftInfo.status === 'available') step = 'bases';
           if (draftInfo.status === 'stale') noticeAt(draftStatus, 'Сохранённый черновик относится к предыдущей ревизии. Можно продолжить с актуальными настройками.');
         } catch (error) {
           noticeAt(draftStatus, error.message, true);
+        }
+        if (step !== 'bases' && (profile || catalogue.connections.length)) {
+          openCatalogue(catalogue, {focusHeading:false});
+        } else {
+          renderStep();
+          if (step === 'welcome') void readFirstStarter();
         }
       });
     })();

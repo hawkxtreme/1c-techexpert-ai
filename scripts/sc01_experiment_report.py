@@ -1,4 +1,4 @@
-"""Summarize the private SC-01 schedule and saved Codex 0.164.0 JSONL.
+"""Summarize the private SC-01 schedule and saved Codex JSONL.
 
 Each receipt covers one scheduled attempt. Its logs are ordered captures of a
 fresh thread and any resumes of that thread. Review verdicts and elapsed time
@@ -8,8 +8,9 @@ The receipts JSON contains schema_version=1, schedule_sha256, codex_cli_version
 and attempts. Each attempt contains series, repeat, method, outcome, elapsed_ms
 and logs (path relative to the receipts file and sha256). A log with format
 codex_app_server_v2 contains the complete native App Server session for that
-attempt. The default format is codex_cli. Quality is optional and contains a
-reported verdict (pass or fail) and review_sha256 when supplied.
+attempt. Codex CLI 0.164.0 accepts both formats. Codex CLI 0.171.0-alpha.13
+accepts the codex_cli format, which is also the default. Quality is optional
+and contains a reported verdict (pass or fail) and review_sha256 when supplied.
 """
 import argparse
 from collections import Counter
@@ -40,6 +41,11 @@ TOKEN_METRICS = (*USAGE_FIELDS, 'total_tokens')
 ITEM_TYPES = ('command_execution', 'mcp_tool_call')
 CLI_TRACE = 'codex_cli'
 APP_SERVER_TRACE = 'codex_app_server_v2'
+DEFAULT_CODEX_VERSION = '0.164.0'
+CODEX_TRACE_FORMATS = {
+    DEFAULT_CODEX_VERSION: (CLI_TRACE, APP_SERVER_TRACE),
+    '0.171.0-alpha.13': (CLI_TRACE,),
+}
 APP_SERVER_ITEMS = dict(commandExecution='command_execution', mcpToolCall='mcp_tool_call',
                         dynamicToolCall='dynamic_tool_call')
 APP_SERVER_USAGE = dict(input_tokens='inputTokens', cached_input_tokens='cachedInputTokens',
@@ -278,7 +284,7 @@ def _attempt_usage(logs):
     if not logs or any(log['status'] != 'completed' or log['thread'] != logs[0]['thread']
                        or not log.get('usage_complete', True) for log in logs):
         return unknown
-    # Codex CLI 0.164.0 emits thread totals. Summing two resumes would count the prefix twice.
+    # Supported Codex traces report thread totals. Summing resumes counts the prefix twice.
     totals = [log['cumulative_usage']['total_tokens'] for log in logs]
     # A resume can replay the last saved totals before any new measurement.
     if any(before is None or after is None or before >= after for before, after in zip(totals, totals[1:])):
@@ -294,8 +300,12 @@ def _attempt_usage(logs):
 
 def _read_attempts(path, schedule_sha, slots):
     doc, doc_sha = _read_document(path)
-    if doc.get('schedule_sha256') != schedule_sha or doc.get('codex_cli_version') != '0.164.0':
-        raise InputError('receipts require the exact schedule and Codex CLI 0.164.0')
+    if doc.get('schedule_sha256') != schedule_sha:
+        raise InputError('receipts require the exact schedule')
+    version = doc.get('codex_cli_version')
+    if not isinstance(version, str) or version not in CODEX_TRACE_FORMATS:
+        raise InputError('unsupported Codex CLI version in experiment receipts')
+    allowed_formats = CODEX_TRACE_FORMATS[version]
     rows = doc.get('attempts')
     if not isinstance(rows, list) or len(rows) > len(slots):
         raise InputError('expected at most one receipt per scheduled slot')
@@ -322,8 +332,8 @@ def _read_attempts(path, schedule_sha, slots):
             if not isinstance(ref, dict) or set(ref) not in ({'path', 'sha256'}, {'path', 'sha256', 'format'}):
                 raise InputError('trace requires a path and SHA-256')
             trace_format = ref.get('format', CLI_TRACE)
-            if trace_format not in (CLI_TRACE, APP_SERVER_TRACE):
-                raise InputError('unsupported Codex trace format')
+            if trace_format not in allowed_formats:
+                raise InputError('unsupported Codex trace format for the recorded CLI version')
             if trace_format == APP_SERVER_TRACE and len(refs) != 1:
                 raise InputError('an attempt requires one native App Server transcript without other logs')
             name = ref['path']
@@ -345,7 +355,7 @@ def _read_attempts(path, schedule_sha, slots):
             logs.append(dict(log, format=trace_format, path=name, sha256=digest, bytes=len(raw)))
         results[slot] = dict(outcome=outcome, elapsed_ms=elapsed, quality=quality,
                              usage=_attempt_usage(logs), logs=logs)
-    return results, doc_sha
+    return results, doc_sha, version
 
 
 def _metric(values):
@@ -384,15 +394,18 @@ def _group(series, method, rows):
 def summarize(schedule_path, receipts_path=None):
     doc, schedule_sha = _read_document(schedule_path)
     slots = _schedule(doc)
-    results, receipts_sha = ({}, None) if receipts_path is None else _read_attempts(Path(receipts_path), schedule_sha, slots)
+    if receipts_path is None:
+        results, receipts_sha, version = {}, None, DEFAULT_CODEX_VERSION
+    else:
+        results, receipts_sha, version = _read_attempts(Path(receipts_path), schedule_sha, slots)
     empty = dict(outcome='not_recorded', elapsed_ms=None, quality=None, usage=dict.fromkeys(TOKEN_METRICS), logs=[])
     attempts = [dict(slot, **results.get(key, empty)) for key, slot in slots.items()]
     groups = [_group(series, method, [row for row in attempts if (row['series'], row['method']) == (series, method)])
               for series in SERIES for method in METHODS]
     formats = sorted({log['format'] for row in attempts for log in row['logs']})
-    token_scope = ('reported_cumulative_codex_cli_0.164.0_thread' if APP_SERVER_TRACE not in formats else
-                   'reported_cumulative_codex_app_server_0.164.0_thread' if formats == [APP_SERVER_TRACE] else
-                   'reported_cumulative_codex_0.164.0_thread_mixed_trace_formats')
+    token_scope = (f'reported_cumulative_codex_cli_{version}_thread' if APP_SERVER_TRACE not in formats else
+                   f'reported_cumulative_codex_app_server_{version}_thread' if formats == [APP_SERVER_TRACE] else
+                   f'reported_cumulative_codex_{version}_thread_mixed_trace_formats')
     return dict(schema_version=1, case='SC-01', schedule_sha256=schedule_sha,
                 receipts_sha256=receipts_sha, token_scope=token_scope, trace_formats=formats,
                 review_evidence_verified=False, provider_cost=None, groups=groups, attempts=attempts)

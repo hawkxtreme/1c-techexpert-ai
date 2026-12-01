@@ -1,4 +1,4 @@
-"""Short-lived, loopback-only source configuration for the current AI harness."""
+"""Short-lived, loopback-only desktop portal for the current AI harness."""
 
 import io
 import json
@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import observation_settings, profiles, setup_drafts
+from . import observation_settings, portal_library, profiles, setup_drafts
 from .gui_storage import Storage, StorageConflict, setup_context
 from .operation_state import StateSpaceError
 
@@ -27,7 +27,7 @@ class InitServer(ThreadingHTTPServer):
     block_on_close = False
     allow_reuse_address = False
 
-    def __init__(self, state_dir, ttl, investigation_id=None, entrypoint_sha256=None, section='sources'):
+    def __init__(self, state_dir, ttl, investigation_id=None, entrypoint_sha256=None, section='sources', *, first_starter=False, expert_library=None):
         if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) or not math.isfinite(ttl) or ttl <= 0:
             raise ValueError('TTL must be a positive finite number of seconds')
         self.state_dir = Path(state_dir)
@@ -37,6 +37,7 @@ class InitServer(ThreadingHTTPServer):
         self.investigation_id=investigation_id
         self.section = section
         self.storage = Storage(self.state_dir)
+        self.library = portal_library.Library(expert_library)
         self.entrypoint_sha256=entrypoint_sha256
         self.demo_lock=threading.Lock()
         self.file_check_lock = threading.Lock()
@@ -45,10 +46,27 @@ class InitServer(ThreadingHTTPServer):
         self.profile_lock = threading.Lock()
         self.pending_profile_binding = None
         self.configuration_result = (None, None)
+        self.starter_snapshot = (dict(status='checking', message='Читаю список баз 1С…', bases=[])
+                                 if first_starter else None)
+        self.starter_selection = None
+        self.catalogue_starter = None
         self.stop_requested = threading.Event()
         super().__init__(('127.0.0.1', 0), InitHandler)
         self.origin = f'http://127.0.0.1:{self.server_port}'
         self.url = f'{self.origin}/#token={self.token}'
+
+    def _snapshot_starter(self):
+        from .discovery import inspect_default_starter
+        from .setup_profile import SetupProfile
+
+        try:
+            setup = SetupProfile(self.state_dir, self.investigation_id)
+            snapshot = (inspect_default_starter() if setup.saved is None
+                        else dict(status='configured', message='', bases=[]))
+        except (OSError, ValueError):
+            snapshot = dict(status='unavailable', message='Текущие настройки недоступны.', bases=[])
+        if not self.stop_requested.is_set():
+            self.starter_snapshot = snapshot
 
     def serve_forever(self, poll_interval=0.05):
         def stop_at_deadline_or_request():
@@ -57,6 +75,8 @@ class InitServer(ThreadingHTTPServer):
 
         threading.Thread(target=stop_at_deadline_or_request, daemon=True).start()
         try:
+            if self.starter_snapshot is not None:
+                threading.Thread(target=self._snapshot_starter, name='techexpert-starter', daemon=True).start()
             super().serve_forever(poll_interval=poll_interval)
         finally:
             self.stop_requested.set()
@@ -75,18 +95,20 @@ class InitHandler(BaseHTTPRequestHandler):
         # URLs, source paths and credentials must not become access-log entries.
         pass
 
-    def _reply(self, status, body, content_type='application/json; charset=utf-8', nonce=None, etag=None):
+    def _reply(self, status, body, content_type='application/json; charset=utf-8', nonce=None, etag=None, *, library_page=False):
         self.send_response(status)
         self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('Referrer-Policy', 'no-referrer')
         self.send_header('X-Content-Type-Options', 'nosniff')
-        self.send_header('X-Frame-Options', 'DENY')
+        self.send_header('X-Frame-Options', 'SAMEORIGIN' if library_page else 'DENY')
         if etag is not None:self.send_header('ETag',etag)
         policy = "default-src 'none'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+        if library_page:
+            policy = portal_library.FRAME_POLICY
         if nonce:
-            policy += f"; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'"
+            policy += f"; frame-src 'self'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'"
         self.send_header('Content-Security-Policy', policy)
         self.end_headers()
         try:
@@ -158,6 +180,137 @@ class InitHandler(BaseHTTPRequestHandler):
         profiles.require_profile_revision(setup.saved, expected_profile)
         return setup
 
+    def _select_starter(self, data, expected):
+        if set(data) != {'base_id', 'expected_investigation_revision'} or type(data['base_id']) is not str:
+            raise ValueError('Выберите одну базу из показанного списка.')
+        revision = data['expected_investigation_revision']
+        if type(revision) not in (type(None), int):
+            raise ValueError('Укажите показанную ревизию расследования.')
+        key = (data['base_id'], expected, revision)
+        previous = self.server.starter_selection
+        if previous is not None:
+            if previous[0] == key:
+                return previous[1]
+            raise setup_drafts.DraftConflict('Первое подключение уже сохранено. Откройте актуальную карточку.')
+        found = self.server.starter_snapshot
+        if found is None or found['status'] != 'available':
+            raise ValueError('Список баз пока недоступен. Выберите ручную настройку.')
+        setup = self._checked_setup(expected, revision)
+        result = setup.select_first_base(found, data['base_id'])
+        if result['status'] == 'saved':
+            self.server.configuration_result = (result['profile_revision'], result['investigation_revision'])
+            result.update(profile=setup.saved, editor_view=setup.view)
+        self.server.starter_selection = (key, result)
+        return result
+
+    def _catalogue_binding(self, data):
+        from . import investigation_profiles
+
+        identifier = self.server.investigation_id
+        if identifier is None:
+            raise ValueError('Откройте настройку из выбранного обращения.')
+        state = self.server.state_dir
+        if data.get('action') == 'bind-preview' and set(data) == {'action', 'expected_revision', 'references'}:
+            return investigation_profiles.preview(state, dict(investigation_id=identifier,
+                expected_revision=data['expected_revision'], references=data['references']))
+        if data.get('action') == 'bind-apply' and set(data) == {'action', 'plan', 'plan_sha256'}:
+            plan = data['plan']
+            if type(plan) is not dict or plan.get('investigation_id') != identifier:
+                raise ValueError('Используйте план для текущего обращения.')
+            with self.server.profile_lock:
+                if not self._guard(write=True, api=True):
+                    return None
+                result = investigation_profiles.apply(state, plan, expected_sha256=data['plan_sha256'])
+                last = self.server.configuration_result[1]
+                if last is None or result['investigation_revision'] >= last:
+                    self.server.configuration_result = (result['profile_revision'], result['investigation_revision'])
+                return result
+        raise ValueError('Выберите сохранённые подключения для текущего обращения.')
+
+    def _inspect_catalogue_editor(self, data):
+        from . import profile_catalogue, profile_setup
+        from .discovery import inspect_default_starter
+
+        state = self.server.state_dir
+        reference = data['reference']
+        if reference is not None:
+            profile_catalogue.resolve(state, reference)
+        setup = profile_setup.inspect(state, connection_id=reference['connection_id'] if reference else 'new')
+        selection = setup['selection']
+        scope = selection['catalogue']
+        if (type(data['catalogue_revision']) is not int
+                or (scope['space_id'], scope['catalogue_revision']) != (data['space_id'], data['catalogue_revision'])
+                or reference and (selection['profile_revision'], selection['profile_sha256']) !=
+                    (reference['profile_revision'], reference['profile_sha256'])):
+            raise profiles.ProfileRevisionConflict('connection catalogue changed')
+        if reference is None:
+            found = inspect_default_starter()
+            key = secrets.token_urlsafe(18)
+            with self.server.profile_lock:
+                self.server.catalogue_starter = (key, selection, found, None)
+            setup.update(starter_key=key, starter={k: found[k] for k in ('status', 'message', 'bases')})
+        return setup
+
+    def _catalogue_card(self, receipt):
+        from . import profile_catalogue
+        from .profile_resources import editor_context
+
+        reference = {key: receipt[key] for key in ('space_id', 'connection_id', 'executor', 'profile_revision', 'profile_sha256')}
+        profile = profile_catalogue.resolve(self.server.state_dir, reference)
+        return dict(reference=reference, editor=editor_context(profile), replayed=receipt['replayed'])
+
+    def _select_catalogue_starter(self, key, base_id):
+        from . import profile_setup
+        from .setup_profile import starter_edit
+
+        state = self.server.state_dir
+        with self.server.profile_lock:
+            if not self._guard(write=True, api=True):
+                return None
+            snapshot = self.server.catalogue_starter
+            if snapshot is None or snapshot[0] != key or snapshot[2]['status'] != 'available':
+                raise ValueError('Откройте актуальный список баз из каталога.')
+            _, selection, found, prepared = snapshot
+            if prepared is None:
+                preview = profile_setup.preview(state, dict(selection=selection, edit=starter_edit(found, base_id)))
+                self.server.catalogue_starter = (key, selection, found, (base_id, preview))
+            else:
+                selected_id, preview = prepared
+                if selected_id != base_id:
+                    raise profiles.ProfileRevisionConflict('connection already selected')
+            receipt = profile_setup.apply(state, preview['plan'], expected_sha256=preview['plan_sha256'])
+            return self._catalogue_card(receipt)
+
+    def _catalogue_editor(self, data):
+        from . import profile_setup
+        from .profile_resources import editor_context
+
+        state = self.server.state_dir
+        keys = set(data)
+        action = data.get('action')
+        if action == 'inspect' and keys == {'action', 'space_id', 'catalogue_revision', 'reference'}:
+            return self._inspect_catalogue_editor(data)
+        if action == 'select' and keys == {'action', 'starter_key', 'base_id'} and type(data['base_id']) is str:
+            return self._select_catalogue_starter(data['starter_key'], data['base_id'])
+        if action == 'preview' and keys == {'action', 'selection', 'edit'}:
+            selection = data['selection']
+            if type(selection) is dict and 'catalogue' in selection:
+                prepared = profile_setup.preview(state, dict(selection=selection, edit=data['edit']))
+                profile = prepared['plan']['profile']
+                return dict(prepared, profile=profile, editor=editor_context(profile))
+        if action == 'save' and keys == {'action', 'plan', 'plan_sha256'}:
+            plan = data['plan']
+            if type(plan) is dict and isinstance(plan.get('selection'), dict) and 'catalogue' in plan['selection']:
+                if not self._guard(write=True, api=True):
+                    return None
+                return self._catalogue_card(profile_setup.apply(state, plan, expected_sha256=data['plan_sha256']))
+        if action == 'check' and keys == {'action', 'selection', 'check'}:
+            selection = data['selection']
+            check = data['check']
+            if type(selection) is dict and 'catalogue' in selection and type(check) is dict:
+                return self._source_check(check, lambda: profile_setup.require_current_selection(state, selection))
+        raise ValueError('Выберите подключение и действие из каталога.')
+
     def _profile_draft(self, data, expected):
         action = data.get('action')
         if action == 'save':
@@ -171,11 +324,11 @@ class InitHandler(BaseHTTPRequestHandler):
         setup = self._checked_setup(expected, data['expected_investigation_revision'])
         return operation(setup.state, self.server.investigation_id, setup.baseline(), data[value_key])
 
-    def _source_check(self, data, expected):
+    def _source_check(self, data, verify_scope):
         from .setup_profile import check_source
 
         required = {'view', 'source_id', 'base_id', 'expected_investigation_revision'}
-        if not required <= set(data) <= required | {'query', 'window'}:
+        if not required <= set(data) <= required | {'query', 'window', 'previous_check'}:
             raise ValueError('Выберите одну карточку источника для проверки.')
         identifier, base_id = data['source_id'], data['base_id']
         if type(identifier) is not str or (base_id is not None and type(base_id) is not str):
@@ -193,9 +346,10 @@ class InitHandler(BaseHTTPRequestHandler):
             with self.server.profile_lock:
                 if not self._guard(write=True, api=True):
                     return None
-                self._checked_setup(expected, data['expected_investigation_revision'])
+                verify_scope()
             return check_source(self.server.state_dir, view, identifier, base_id=base_id,
-                                query=data.get('query'), window=data.get('window'), executor_id='gui-setup')
+                                query=data.get('query'), window=data.get('window'), executor_id='gui-setup',
+                                previous=data.get('previous_check'))
         finally:
             self.server.file_check_lock.release()
 
@@ -210,6 +364,8 @@ class InitHandler(BaseHTTPRequestHandler):
 
         with writer(state, identifier):
             context = read_for_display(state, identifier)
+            if context.get('profile_connections'):
+                raise ValueError('Откройте нужное подключение в каталоге, сохраните его настройки и заново выберите его для обращения.')
             result = profiles.save_profile(state, data, expected_revision=expected,
                                            pinned_profile=context['profile_snapshot'])
         self.server.pending_profile_binding = (result['revision'], (context['profile_sha256'], _digest(result)))
@@ -218,7 +374,7 @@ class InitHandler(BaseHTTPRequestHandler):
     @staticmethod
     def _context(doc):
         from .source_passports import setup_states
-        return dict(investigation_id=doc['investigation_id'],revision=doc['revision'],task=doc['task'],
+        result = dict(investigation_id=doc['investigation_id'],revision=doc['revision'],task=doc['task'],
             template_id=doc['template']['id'],variant=doc['variant']['id'] if doc['variant'] else None,
             template_revision=doc['template']['revision'],template_title=doc['template']['title'],
             template_variants=doc['template']['variants'],
@@ -226,6 +382,10 @@ class InitHandler(BaseHTTPRequestHandler):
             workflow_stage=doc.get('workflow_stage','initial_analysis'),continuation=doc.get('continuation'),
             observation_window_seconds=(doc['observation_plan']['duration_seconds'] if doc['observation_plan'] else doc['episode'].get('requested_window_seconds')),
             profile_revision=doc['profile_snapshot']['revision'] if doc['profile_snapshot'] else None,source_states=setup_states(doc))
+        if doc.get('profile_connections'):
+            result['named_connections'] = [{key: member[key] for key in ('reference', 'name')}
+                                           for member in doc['profile_connections']['members']]
+        return result
 
     def _guard(self, *, write=False, api=False):
         hosts = self.headers.get_all('Host', [])
@@ -284,13 +444,27 @@ class InitHandler(BaseHTTPRequestHandler):
         return data
 
     def do_GET(self):
-        if not self._guard(api=self.path != '/'):
+        library_page = self.path.startswith('/library/')
+        if not self._guard(api=self.path != '/' and not library_page):
             return
         try:
             if self.path == '/':
                 nonce = secrets.token_urlsafe(18)
                 html = ASSET.read_text(encoding='utf-8').replace('__CSP_NONCE__', nonce)
                 self._reply(200, html.encode('utf-8'), 'text/html; charset=utf-8', nonce)
+            elif library_page:
+                page = self.server.library.page(self.path)
+                if page is None:
+                    self._error(404, 'Страница библиотеки недоступна.')
+                else:
+                    self._reply(200, page, 'text/html; charset=utf-8', library_page=True)
+            elif self.path == '/api/knowledge':
+                try:
+                    result = self.server.library.open()
+                except (OSError, ValueError):
+                    result = portal_library.bundled_summary()
+                    result['archive_unavailable'] = True
+                self._json(200, result)
             elif self.path == '/api/profile':
                 with self.server.profile_lock:
                     result = self._editing_profile()
@@ -324,6 +498,12 @@ class InitHandler(BaseHTTPRequestHandler):
 
                 self._json(200, dict(catalogue(), file_tj_lookup=os.name == 'nt', windows_properties=os.name == 'nt', unknown_infobase=UNKNOWN_INFOBASE,
                                      client_builds=SUPPORTED_BUILDS))
+            elif self.path == '/api/profile-catalogue':
+                from . import profile_catalogue
+                self._json(200, profile_catalogue.listing(self.server.state_dir))
+            elif self.path == '/api/first-starter' and self.server.starter_snapshot is not None:
+                snapshot = self.server.starter_snapshot
+                self._json(200, {key: snapshot[key] for key in ('status', 'message', 'bases')})
             elif self.path == '/api/starter-location':
                 from .discovery import default_starter_path
                 path=default_starter_path();self._json(200,dict(path=str(path) if path is not None else None,checked=False))
@@ -333,7 +513,7 @@ class InitHandler(BaseHTTPRequestHandler):
                 if result and self.server.section == 'observation':
                     result['section'] = 'observation'
                 self._json(200, result)
-            elif self.path == '/api/observation-settings' and self.server.section == 'observation':
+            elif self.path == '/api/observation-settings' and self.server.investigation_id:
                 context = setup_context(self.server.state_dir, self.server.investigation_id)
                 if context is None:
                     raise ValueError('Выбранное расследование недоступно.')
@@ -348,7 +528,8 @@ class InitHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._guard(write=True, api=True):
             return
-        if self.path not in ('/api/profile', '/api/starter','/api/ras','/api/check','/api/file-check','/api/context','/api/demo','/api/profile-editor','/api/profile-compose','/api/profile-draft','/api/source-check','/api/storage','/api/observation-settings'):
+        if self.path not in ('/api/profile', '/api/profile-catalogue', '/api/catalogue-editor', '/api/first-starter', '/api/starter','/api/ras','/api/check','/api/file-check','/api/context','/api/demo','/api/profile-editor','/api/profile-compose','/api/profile-draft','/api/source-check','/api/storage','/api/observation-settings',
+                             '/api/observation-timeline','/api/knowledge/search','/api/knowledge/card'):
             self._error(404, 'Неизвестное действие помощника.')
             return
         data = self._read_json()
@@ -415,8 +596,23 @@ class InitHandler(BaseHTTPRequestHandler):
                     before = self._editing_profile()
                     profiles.require_profile_revision(before, expected)
                     result = prepare_editor_profile(before, data)
+            elif self.path == '/api/knowledge/search':
+                result = portal_library.bundled_search(data)
+            elif self.path == '/api/knowledge/card':
+                result = portal_library.bundled_card(data)
+            elif self.path == '/api/observation-timeline':
+                from . import observation_runner, observation_timeline
+
+                identifier = self.server.investigation_id
+                if not identifier or set(data) != {'run_id'}:
+                    raise ValueError('Выберите сохранённый замер из текущего расследования.')
+                run = observation_runner.latest(self.server.state_dir, identifier)
+                if run.get('run_id') != data['run_id'] or not run.get('result_reference'):
+                    raise ValueError('Хронология этого замера недоступна в текущем расследовании.')
+                timeline = observation_timeline.build(self.server.state_dir, data['run_id'])
+                result = dict(html=observation_timeline.render_html(timeline, nonce='__PORTAL_FRAME_NONCE__').decode('utf-8'))
             elif self.path == '/api/observation-settings':
-                if self.server.section != 'observation' or set(data) != {'expected_investigation_revision', 'form'}:
+                if not self.server.investigation_id or set(data) != {'expected_investigation_revision', 'form'}:
                     raise ValueError('Откройте настройки наблюдения для выбранного расследования.')
                 expected = self._expected_profile_revision()
                 if expected is None:
@@ -427,12 +623,12 @@ class InitHandler(BaseHTTPRequestHandler):
                     saved = observation_settings.save(self.server.state_dir, self.server.investigation_id, data['form'],
                         expected_revision=data['expected_investigation_revision'], expected_profile=expected)
                     self.server.configuration_result = (saved['profile_snapshot']['revision'], saved['revision'])
-                result = dict(investigation_revision=saved['revision'], **observation_settings.view(self.server.state_dir, saved))
+                result = observation_settings.view(self.server.state_dir, saved)
             elif self.path == '/api/source-check':
                 expected = self._expected_profile_revision()
                 if expected is None:
                     return
-                result = self._source_check(data, expected)
+                result = self._source_check(data, lambda: self._checked_setup(expected, data['expected_investigation_revision']))
                 if result is None:
                     return
             elif self.path=='/api/check':
@@ -465,6 +661,28 @@ class InitHandler(BaseHTTPRequestHandler):
                         result = profile_files.inspect(request)
                 finally:
                     self.server.file_check_lock.release()
+            elif self.path == '/api/profile-catalogue':
+                if set(data) == {'reference'}:
+                    from . import profile_catalogue
+                    from .profile_resources import editor_context
+
+                    result = editor_context(profile_catalogue.resolve(self.server.state_dir, data['reference']))
+                else:
+                    result = self._catalogue_binding(data)
+                    if result is None:
+                        return
+            elif self.path == '/api/catalogue-editor':
+                result = self._catalogue_editor(data)
+                if result is None:
+                    return
+            elif self.path == '/api/first-starter':
+                expected = self._expected_profile_revision()
+                if expected is None:
+                    return
+                with self.server.profile_lock:
+                    if not self._guard(write=True, api=True):
+                        return
+                    result = self._select_starter(data, expected)
             elif self.path == '/api/starter':
                 if set(data)-{'path','include_registrations'} or type(data.get('include_registrations',False)) is not bool:raise ValueError('Недопустимое поле чтения списка.')
                 path = data.get('path')
@@ -481,7 +699,9 @@ class InitHandler(BaseHTTPRequestHandler):
                     if not self._guard(write=True, api=True):return
                     result = self._save_profile(data, expected)
                     self.server.configuration_result=(result['revision'], None)
-            self._json(200, result,etag=self._profile_etag(result) if self.path=='/api/profile' else None)
+            etag_profile = (result if self.path == '/api/profile' else
+                            result.get('profile') if self.path == '/api/first-starter' else None)
+            self._json(200, result, etag=self._profile_etag(etag_profile) if etag_profile is not None else None)
         except StateSpaceError as error:
             from .readiness import state_storage_help
 
@@ -496,18 +716,20 @@ class InitHandler(BaseHTTPRequestHandler):
             self._error(400, 'Не удалось прочитать файл или сохранить профиль. Проверьте путь и права.')
 
 
-def create_server(state_dir, ttl=900, investigation_id=None, entrypoint_sha256=None, section='sources'):
+def create_server(state_dir, ttl=900, investigation_id=None, entrypoint_sha256=None, section='sources', *, first_starter=False, expert_library=None):
     """Bind only to loopback; no browser, sources or remote services are opened."""
-    return InitServer(state_dir, ttl, investigation_id=investigation_id, entrypoint_sha256=entrypoint_sha256, section=section)
+    return InitServer(state_dir, ttl, investigation_id=investigation_id, entrypoint_sha256=entrypoint_sha256,
+                      section=section, first_starter=first_starter, expert_library=expert_library)
 
 
-def run_gui(state_dir, open_browser=False, ttl=900, investigation_id=None, entrypoint_sha256=None, section='sources'):
+def run_gui(state_dir, open_browser=False, ttl=900, investigation_id=None, entrypoint_sha256=None, section='sources', *, expert_library=None):
     from .readiness import check
     report=check(state_dir,entrypoint_sha256=entrypoint_sha256,investigation_id=investigation_id)
     if report['state_storage']['free_bytes'] is None:
         print(json.dumps({'url': None,'readiness':report},ensure_ascii=False), flush=True)
         return 2
-    server = create_server(state_dir, ttl=ttl, investigation_id=investigation_id, entrypoint_sha256=entrypoint_sha256, section=section)
+    server = create_server(state_dir, ttl=ttl, investigation_id=investigation_id, entrypoint_sha256=entrypoint_sha256,
+                           section=section, first_starter=True, expert_library=expert_library)
     print(json.dumps({'url': server.url,'readiness':report},ensure_ascii=False), flush=True)
     try:
         if open_browser:

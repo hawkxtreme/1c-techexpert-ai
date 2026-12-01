@@ -87,7 +87,7 @@ def _pointer(value,pointer):
 
 def _verify_attachment(state_dir, doc, item):
     _object(item, ('id','kind','target_id','report_sha256','source_origin','scope'), ('id','kind','target_id'))
-    if doc['schema_version']==2:
+    if doc['schema_version']>=2:
         from .operations import _guard_dependency_paths
         kinds = dict(case='cases',artifact='artifacts',comparison='comparisons')
         if item['kind'] not in kinds:
@@ -187,7 +187,7 @@ def _validate(state_dir,doc):
     aids,eids,targets=_verify_evidence(state_dir,doc)
     occurrence_resume.check_restored(doc)
     source_links=set()
-    if doc['schema_version']==2:
+    if doc['schema_version']>=2:
         from .source_passports import normalize_bindings,normalize_links
         profile=doc['profile_snapshot']
         if profile is not None:
@@ -197,6 +197,12 @@ def _validate(state_dir,doc):
         doc['source_links']=normalize_links(doc['source_bindings'],doc['source_links'])
         source_links={item['id'] for item in doc['source_links']}
     elif 'source_bindings' in doc or 'source_links' in doc:raise InputError('source passports require investigation schema2')
+    if doc['schema_version'] == 3:
+        from .investigation_profiles import validate_case_record
+
+        validate_case_record(doc)
+    elif 'profile_connections' in doc:
+        raise InputError('connection associations require investigation schema3')
     facts=_list(doc['facts'],200);fids=_ids(facts,'F')
     for fact in facts:
         _object(fact,('id','text','evidence','measurement','statement_basis','source_links'),('id','text','evidence'))
@@ -244,7 +250,7 @@ def _validate(state_dir,doc):
     doc['unfinished_tool_runs']=[r['id'] for r in runs if r['status']=='running']
     plan=doc['observation_plan']
     if plan is not None:
-        _object(plan,('operations','sources','metrics','thresholds','duration_seconds','max_bytes','responsible','rollback','verification','status','evidence','start','end','collection_method','collection_state','rotation','measurement','collection_budget'),
+        _object(plan,('operations','sources','metrics','thresholds','duration_seconds','max_bytes','responsible','rollback','verification','status','evidence','start','end','collection_method','collection_state','rotation','measurement','collection_budget','retention_days'),
                 ('operations','sources','metrics','duration_seconds','max_bytes','responsible','rollback','verification','status'))
         for key in ('operations','sources','metrics','thresholds'):
             if key in plan:_texts(plan[key],100)
@@ -342,7 +348,7 @@ def _basis(doc):
     if independent:
         value['attachments'] = [item for item in doc['attachments'] if item['id'] not in independent]
         value['evidence'] = [item for item in doc['evidence'] if item['attachment'] not in independent]
-    for key in ('source_bindings','source_links'):
+    for key in ('source_bindings','source_links','profile_connections'):
         if doc.get(key):value[key]=doc[key]
     clarifications=[item['text'] for item in investigation_task.saved(doc) if item['revision']>1]
     if clarifications:value['task_clarifications']=clarifications
@@ -364,7 +370,7 @@ def _md(value):
 
 def render(doc):
     from .source_passports import context
-    source_review=context(doc) if doc['schema_version']==2 else None
+    source_review=context(doc) if doc['schema_version']>=2 else None
     assessment=doc['assessment']
     citations=report_references.by_target(assessment)
     decision=doc.get('stage_decision')
@@ -468,7 +474,7 @@ def _read_revision(state_dir,iid,revision):
     data=read_snapshot(folder/'report.json',MAX_DOCUMENT);markdown=read_snapshot(folder/'report.md',MAX_DOCUMENT)
     if hashlib.sha256(data).hexdigest()!=receipt.get('report_sha256') or hashlib.sha256(markdown).hexdigest()!=receipt.get('markdown_sha256'):raise InputError('investigation report integrity mismatch')
     doc=json_value(data.decode('utf-8'),reject_duplicates=True)
-    if type(doc) is not dict or type(doc.get('schema_version')) is not int or doc['schema_version'] not in (1,2) or doc.get('investigation_id')!=iid or doc.get('revision')!=revision:raise InputError('unsupported investigation schema or identity')
+    if type(doc) is not dict or type(doc.get('schema_version')) is not int or doc['schema_version'] not in (1,2,3) or doc.get('investigation_id')!=iid or doc.get('revision')!=revision:raise InputError('unsupported investigation schema or identity')
     return doc,receipt
 
 def _read_head(state_dir, investigation_id):
@@ -581,7 +587,8 @@ def revise(state_dir,investigation_id,patch,*,expected_revision,expected_profile
                        expected_profile_hashes=expected_profile_hashes)
 
 
-def _revise(state_dir,investigation_id,patch,*,expected_revision,task_note=None,expected_profile_hashes=None):
+def _revise(state_dir,investigation_id,patch,*,expected_revision,task_note=None,expected_profile_hashes=None,
+            profile_connections=None):
     folder=revision_folder(state_dir,investigation_id,1).parent.parent
     lock=folder/'write.lock'
     try:
@@ -599,7 +606,7 @@ def _revise(state_dir,investigation_id,patch,*,expected_revision,task_note=None,
             previous.pop('reproducibility', None)
         if expected_revision>=1000:raise InputError('investigation revision limit reached; retain history and start a linked investigation')
         doc=deepcopy(previous);changes=deepcopy(patch)
-        doc['schema_version']=2;doc.setdefault('source_bindings',[]);doc.setdefault('source_links',[])
+        doc['schema_version']=max(2, doc['schema_version']);doc.setdefault('source_bindings',[]);doc.setdefault('source_links',[])
         doc.setdefault('workflow_stage','initial_analysis');doc.setdefault('occurrence',None)
         if changes.get('occurrence') is not None:
             occurrence=changes['occurrence']
@@ -631,6 +638,10 @@ def _revise(state_dir,investigation_id,patch,*,expected_revision,task_note=None,
             if expected_profile_hashes is not None and (previous['profile_sha256'], profile_sha256) != expected_profile_hashes:
                 raise InputError('source profile changed; review the saved profile and investigation before linking')
             doc.update(profile_snapshot=profile, profile_sha256=profile_sha256)
+            if profile_connections is not None:
+                doc.update(schema_version=3, profile_connections=profile_connections)
+            elif doc['schema_version'] == 3 and profile_sha256 != previous['profile_sha256']:
+                doc['profile_connections'] = None
         doc.update(changes);doc['revision']+=1;doc['parent_sha256']=_digest(previous)
         doc['created_at']=datetime.now(timezone.utc).isoformat()
         if task_note is not None:investigation_task.append(doc,task_note)

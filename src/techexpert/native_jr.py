@@ -66,34 +66,97 @@ class _Parser:
         if not token or any(c in token for c in b'"{}'):raise _Syntax()
         return token.decode('utf-8')
 
-def _scan(data,source):
-    match=HEADER.match(data)
-    if not match:raise InputError('JR requires verified sequential 1CV8LOG(ver 2.0) header and journal UUID')
-    parser=_Parser(data,match.end());records=[];issues=[];need_separator=False
+def _scan_entries(data, source, start, need_separator):
+    parser = _Parser(data, start)
+    records, issues = [], []
     while True:
         parser.skip()
-        if parser.pos==len(data):break
+        if parser.pos == len(data):
+            break
         if need_separator:
-            if data[parser.pos]!=44:
-                issues.append(dict(code='unparsed_tail',source=source,byte_start=parser.pos,byte_end=len(data)));break
-            parser.pos+=1;parser.skip()
-            if parser.pos==len(data):break
-        start=parser.start=parser.pos
-        if data[start]!=123:
-            issues.append(dict(code='unparsed_tail',source=source,byte_start=start,byte_end=len(data)));break
-        try:values=parser.value()
-        except (_Incomplete,_Syntax,UnicodeError) as exc:
-            issues.append(dict(code='incomplete_record' if isinstance(exc,_Incomplete) else 'invalid_record_encoding_or_syntax',
-                               source=source,byte_start=start,byte_end=len(data)));break
-        if parser.pos-start>MAX_RECORD_BYTES:raise InputError('JR record exceeds byte limit')
-        records.append((start,parser.pos,values));need_separator=True
-        if len(records)>MAX_EVENTS:raise InputError('JR record count exceeds limit')
-    return match[1].decode('ascii').lower(),records,issues
+            if data[parser.pos] != 44:
+                issues.append(dict(code='unparsed_tail', source=source, byte_start=parser.pos, byte_end=len(data)))
+                break
+            parser.pos += 1
+            need_separator = False
+            parser.skip()
+            if parser.pos == len(data):
+                break
+        start = parser.start = parser.pos
+        if data[start] != 123:
+            issues.append(dict(code='unparsed_tail', source=source, byte_start=start, byte_end=len(data)))
+            break
+        try:
+            values = parser.value()
+        except (_Incomplete, _Syntax, UnicodeError) as exc:
+            code = 'incomplete_record' if isinstance(exc, _Incomplete) else 'invalid_record_encoding_or_syntax'
+            issues.append(dict(code=code, source=source, byte_start=start, byte_end=len(data)))
+            break
+        if parser.pos - start > MAX_RECORD_BYTES:
+            raise InputError('JR record exceeds byte limit')
+        records.append((start, parser.pos, values))
+        need_separator = True
+        if len(records) > MAX_EVENTS:
+            raise InputError('JR record count exceeds limit')
+    return records, issues, need_separator
+
+
+def _scan(data, source):
+    match = HEADER.match(data)
+    if not match:
+        raise InputError('JR requires verified sequential 1CV8LOG(ver 2.0) header and journal UUID')
+    records, issues, _ = _scan_entries(data, source, match.end(), False)
+    return match[1].decode('ascii').lower(), records, issues
+
 
 def _sequential_profile(platform_version):
     if not isinstance(platform_version, str) or platform_version not in SEQUENTIAL_PROFILES:
         raise InputError('sequential JR profile requires platform ' + ' or '.join(SEQUENTIAL_PROFILES))
     return SEQUENTIAL_PROFILES[platform_version]
+
+
+def _dictionary(entries, source, issues):
+    dictionary={};unknown_tags=Counter()
+    for start,end,values in entries:
+        valid=(len(values) in (3,4) and values[0] in tuple(str(i) for i in range(1,9))
+               and isinstance(values[-1],str) and values[-1].isdecimal()
+               and isinstance(values[-2],str) and (len(values)==3 or isinstance(values[1],str)))
+        if not valid:
+            unknown_tags[str(values[0])[:80] if values else 'empty']+=1;continue
+        key=(values[0],values[-1]);item=dict(value=values[-2],uuid=values[1] if len(values)==4 else None)
+        if key in dictionary and dictionary[key]!=item:
+            dictionary[key]=None
+            issues.append(dict(code='ambiguous_dictionary', dictionary_tag=key[0],
+                               source=source, byte_start=start, byte_end=end))
+        else:dictionary[key]=item
+    return dictionary, unknown_tags
+
+
+def _event_record(name, data, journal, dictionary, utc_offset, unresolved, source, ordinal, start, end, values):
+    try:
+        if (len(values)<19 or values[1] not in ('N','U','R','C') or values[8] not in ('I','E','W','N')
+            or not isinstance(values[17],str) or not values[17].isdecimal() or len(values)!=19+int(values[17])
+            or any(not isinstance(values[i],str) or not values[i].isdecimal() for i in (3,4,5,6,7,10,13,14,15,16))
+            or not isinstance(values[9],str) or not isinstance(values[11],list)):
+            raise ValueError()
+        if not re.fullmatch('[0-9]{14}',values[0]):raise ValueError()
+        local=datetime.strptime(values[0],'%Y%m%d%H%M%S').isoformat()
+        timestamp=datetime.fromisoformat(local+utc_offset).isoformat() if utc_offset else None
+    except (ValueError,TypeError,IndexError):
+        return None
+    def resolved(tag,index):
+        item=dictionary.get((tag,index))
+        if item is None and index!='0':unresolved[tag+':'+index]+=1
+        return item['value'] if item is not None else None
+    return dict(id=source+':r'+str(ordinal),source=source,file=name,byte_start=start,byte_end=end,
+        sha256=hashlib.sha256(data[start:end]).hexdigest(),journal_id=journal,
+        source_time=values[0],local_time=local,timestamp=timestamp,utc_offset=utc_offset,precision_seconds=1,
+        transaction_state=values[1],transaction_raw=values[2],user_index=values[3],computer_index=values[4],
+        application_index=values[5],connection=values[6],event_index=values[7],severity=values[8],
+        event=resolved('4',values[7]),user=resolved('1',values[3]),computer=resolved('2',values[4]),
+        application=resolved('3',values[5]),metadata=resolved('5',values[10]),session=values[16],
+        comment=values[9],data=values[11],uninterpreted_tail=values[12:],
+        database_identity=None,lifetime_epoch=None,job_identity=None)
 
 
 def parse_snapshot(sources,*,utc_offset=None,platform_version=PLATFORM):
@@ -114,47 +177,14 @@ def parse_snapshot(sources,*,utc_offset=None,platform_version=PLATFORM):
     if len(dictionaries)!=1:raise InputError('JR requires one 1Cv8.lgf dictionary')
     journal=dictionaries[0][2]
     if any(s[2]!=journal for s in scanned):raise InputError('JR journal UUID mismatch between dictionary and parts')
-    dictionary={};unknown_tags=Counter()
-    for start,end,values in dictionaries[0][3]:
-        valid=(len(values) in (3,4) and values[0] in tuple(str(i) for i in range(1,9))
-               and isinstance(values[-1],str) and values[-1].isdecimal()
-               and isinstance(values[-2],str) and (len(values)==3 or isinstance(values[1],str)))
-        if not valid:
-            unknown_tags[str(values[0])[:80] if values else 'empty']+=1;continue
-        key=(values[0],values[-1]);item=dict(value=values[-2],uuid=values[1] if len(values)==4 else None)
-        if key in dictionary and dictionary[key]!=item:
-            dictionary[key]=None
-            issues.append(dict(code='ambiguous_dictionary', dictionary_tag=key[0],
-                               source=dictionaries[0][4], byte_start=start, byte_end=end))
-        else:dictionary[key]=item
+    dictionary,unknown_tags=_dictionary(dictionaries[0][3],dictionaries[0][4],issues)
     records=[];counts=Counter();unresolved=Counter()
     for name,data,_,entries,source in scanned:
         if name.lower()=='1cv8.lgf':continue
         for ordinal,(start,end,values) in enumerate(entries,1):
-            try:
-                if (len(values)<19 or values[1] not in ('N','U','R','C') or values[8] not in ('I','E','W','N')
-                    or not isinstance(values[17],str) or not values[17].isdecimal() or len(values)!=19+int(values[17])
-                    or any(not isinstance(values[i],str) or not values[i].isdecimal() for i in (3,4,5,6,7,10,13,14,15,16))
-                    or not isinstance(values[9],str) or not isinstance(values[11],list)):
-                    raise ValueError()
-                if not re.fullmatch('[0-9]{14}',values[0]):raise ValueError()
-                local=datetime.strptime(values[0],'%Y%m%d%H%M%S').isoformat()
-                timestamp=datetime.fromisoformat(local+utc_offset).isoformat() if utc_offset else None
-            except (ValueError,TypeError,IndexError):
+            record = _event_record(name, data, journal, dictionary, utc_offset, unresolved, source, ordinal, start, end, values)
+            if record is None:
                 issues.append(dict(code='invalid_event_record',source=source,byte_start=start,byte_end=end));continue
-            def resolved(tag,index):
-                item=dictionary.get((tag,index))
-                if item is None and index!='0':unresolved[tag+':'+index]+=1
-                return item['value'] if item is not None else None
-            record=dict(id=source+':r'+str(ordinal),source=source,file=name,byte_start=start,byte_end=end,
-                sha256=hashlib.sha256(data[start:end]).hexdigest(),journal_id=journal,
-                source_time=values[0],local_time=local,timestamp=timestamp,utc_offset=utc_offset,precision_seconds=1,
-                transaction_state=values[1],transaction_raw=values[2],user_index=values[3],computer_index=values[4],
-                application_index=values[5],connection=values[6],event_index=values[7],severity=values[8],
-                event=resolved('4',values[7]),user=resolved('1',values[3]),computer=resolved('2',values[4]),
-                application=resolved('3',values[5]),metadata=resolved('5',values[10]),session=values[16],
-                comment=values[9],data=values[11],uninterpreted_tail=values[12:],
-                database_identity=None,lifetime_epoch=None,job_identity=None)
             records.append(record);counts[record['event'] or 'unresolved_event']+=1
     if unresolved:issues.append(dict(code='unresolved_dictionary_references',counts=dict(unresolved)))
     return dict(profile=profile,journal_id=journal,utc_offset=utc_offset,event_count=len(records),records=records,counts=dict(counts),

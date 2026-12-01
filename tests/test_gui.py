@@ -8,6 +8,8 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+from zipfile import ZipFile
 
 
 class GuiHTTPTests(unittest.TestCase):
@@ -154,6 +156,41 @@ class GuiHTTPTests(unittest.TestCase):
         self.assertIs(result['capabilities']['database_read'], False)
         self.assertIsNone(result['capabilities']['history_window_probe'])
         self.assertIsNone(profiles.load_profile(self.state_dir))
+
+    def test_repeated_source_check_compares_only_the_same_selected_database(self):
+        from unittest.mock import patch
+
+        view = dict(schema_version=1, name='Две ИБ', bases=[
+            dict(id=bid, name=bid, mode='server', connection='Srvr=sample;Ref=' + bid) for bid in ('a', 'b')],
+            sources=[dict(id='sql', type='sql', path='', host='sample.invalid', base_ids=['a', 'b'],
+                          settings=dict(engine='sqlserver', port=1433, databases=dict(a='sender', b='receiver')))])
+        request = dict(view=view, source_id='sql', base_id='b', expected_investigation_revision=None)
+        route = '/api/source-check'
+        headers = {'If-Match': '"profile-0"'}
+
+        def managed_result(permission):
+            metadata = dict(product_major_version=16, view_database_performance_state=permission,
+                            query_store_options=dict(actual_state_desc='READ_ONLY'))
+            return dict(status='succeeded', run_id='checked', data=dict(result=dict(status='observed', metadata=metadata)))
+
+        with patch('src.techexpert.setup_profile._invoke', side_effect=[managed_result(False),
+                   managed_result(True), managed_result(True), managed_result(True)]):
+            status, _, raw = self.request('POST', route, request, headers=headers)
+            self.assertEqual(status, 200, raw)
+            initial = json.loads(raw)
+            self.assertNotIn('comparison', initial)
+            status, _, raw = self.request('POST', route, dict(request, previous_check=initial), headers=headers)
+            self.assertEqual(status, 200, raw)
+            updated = json.loads(raw)
+            self.assertEqual(updated['check_scope_sha256'], initial['check_scope_sha256'])
+            self.assertEqual(updated['comparison']['changes'], [dict(field='database_read', before=False, after=True)])
+            status, _, raw = self.request('POST', route, dict(request, previous_check=updated), headers=headers)
+            self.assertEqual(status, 200, raw)
+            self.assertEqual(json.loads(raw)['comparison']['status'], 'unchanged')
+            status, _, raw = self.request('POST', route, dict(request, base_id='a', previous_check=updated), headers=headers)
+            self.assertEqual(status, 200, raw)
+            self.assertEqual(json.loads(raw)['comparison']['status'], 'different_or_unknown_scope')
+            self.assertEqual(json.loads(raw)['comparison']['changes'], [])
 
     def test_sql_check_requires_exact_window_and_only_returns_summary_for_selected_database(self):
         from unittest.mock import patch
@@ -517,6 +554,175 @@ class GuiHTTPTests(unittest.TestCase):
         self.assertEqual(status,200);body=json.loads(raw)
         self.assertEqual(set(body),{'path','checked'});self.assertFalse(body['checked']);self.assert_no_profile()
 
+    def test_catalogue_opens_exact_reference_without_changing_the_case_or_active_profile(self):
+        from src.techexpert import investigations, profile_setup, profiles
+
+        active = profiles.save_profile(self.state_dir, self.profile, expected_revision=0)
+        case = investigations.create(self.state_dir, {'task': 'Исходный чат'})
+        self.server.investigation_id = case['investigation_id']
+        setup = profile_setup.inspect(self.state_dir, connection_id='new')
+        named = dict(self.profile, name='Получатель')
+        prepared = profile_setup.preview(self.state_dir, dict(selection=setup['selection'], edit=dict(view=named)))
+        profile_setup.apply(self.state_dir, prepared['plan'], expected_sha256=prepared['plan_sha256'])
+        route = '/api/profile-catalogue'
+        self.assertEqual(self.request('GET', route, token=False)[0], 401)
+        status, _, raw = self.request('GET', route)
+        self.assertEqual(status, 200, raw)
+        listing = json.loads(raw)
+        self.assertEqual(listing['active_profile']['profile_revision'], active['revision'])
+        self.assertEqual(listing['connections'][0]['name'], 'Получатель')
+        reference = listing['connections'][0]['reference']
+        status, _, raw = self.request('POST', route, dict(reference=reference))
+        self.assertEqual(status, 200, raw)
+        self.assertEqual(json.loads(raw)['profile']['revision'], reference['profile_revision'])
+        altered = dict(reference, profile_revision=active['revision'])
+        self.assertEqual(self.request('POST', route, dict(reference=altered))[0], 400)
+        observed = investigations.load(self.state_dir, case['investigation_id'])
+        self.assertEqual(observed['revision'], case['revision'])
+        self.assertEqual(observed['profile_snapshot'], active)
+        self.assertEqual(profiles.load_profile(self.state_dir), active)
+
+    def test_catalogue_editor_persists_starter_and_edit_at_exact_revisions_without_linking_case(self):
+        from unittest.mock import patch
+        from src.techexpert import discovery, investigations, profile_catalogue, profiles
+
+        active = profiles.save_profile(self.state_dir, self.profile, expected_revision=0)
+        case = investigations.create(self.state_dir, {'task': 'Проверить обмен'})
+        self.server.investigation_id = case['investigation_id']
+        path = Path(self.temp.name) / 'ibases.v8i'
+        path.write_text('[Источник]\nConnect=Srvr="one";Ref="erp";\nID=a\n'
+                        '[Источник]\nConnect=Srvr="two";Ref="erp";\nID=b\n', 'utf-8')
+        route = '/api/catalogue-editor'
+
+        def request(action, **data):
+            status, _, raw = self.request('POST', route, dict(action=action, **data))
+            return status, json.loads(raw)
+
+        with patch.object(discovery, 'default_starter_path', return_value=path):
+            status, opened = request('inspect', space_id=None, catalogue_revision=0, reference=None)
+        self.assertEqual(status, 200, opened)
+        self.assertEqual(len(opened['starter']['bases']), 2)
+        base_id = opened['starter']['bases'][1]['id']
+        selection = dict(starter_key=opened['starter_key'], base_id=base_id)
+        path.unlink()
+        status, card = request('select', **selection)
+        self.assertEqual(status, 200, card)
+        reference = card['reference']
+        self.assertIn('two', card['editor']['view']['bases'][0]['connection'])
+        self.assertFalse(card['replayed'])
+        status, replay = request('select', **selection)
+        self.assertEqual((status, replay['reference'], replay['replayed']), (200, reference, True))
+        self.assertEqual(request('select', **dict(selection, base_id=opened['starter']['bases'][0]['id']))[0], 409)
+
+        shown = dict(space_id=reference['space_id'], catalogue_revision=1, reference=reference)
+        status, editor = request('inspect', **shown)
+        self.assertEqual(status, 200, editor)
+        view = dict(editor['editor']['view'], name='Приёмник')
+        status, review = request('preview', selection=editor['selection'], edit=dict(view=view))
+        self.assertEqual(status, 200, review)
+        self.assertEqual(profile_catalogue.listing(self.state_dir)['catalogue_revision'], 1)
+        self.assertEqual(request('save', plan=review['plan'], plan_sha256='0' * 64)[0], 400)
+        status, revised = request('save', plan=review['plan'], plan_sha256=review['plan_sha256'])
+        self.assertEqual(status, 200, revised)
+        self.assertEqual(revised['reference']['connection_id'], reference['connection_id'])
+        self.assertGreater(revised['reference']['profile_revision'], reference['profile_revision'])
+        self.assertEqual(revised['editor']['view']['name'], 'Приёмник')
+        self.assertEqual(request('inspect', **dict(shown, catalogue_revision=2))[0], 409)
+        self.assertEqual(profile_catalogue.resolve(self.state_dir, reference)['name'], 'Источник')
+        self.assertEqual(profiles.load_profile(self.state_dir), active)
+        self.assertEqual(investigations.load(self.state_dir, case['investigation_id'])['revision'], case['revision'])
+
+    def test_catalogue_can_bind_distinct_saved_connections_only_to_the_window_case(self):
+        from src.techexpert import investigations, profile_catalogue, profile_setup, profiles
+
+        active = profiles.save_profile(self.state_dir, self.profile)
+        case = investigations.create(self.state_dir, {'task': 'Сравнить очереди обмена'})
+        other = investigations.create(self.state_dir, {'task': 'Проверить время проведения'})
+        self.server.investigation_id = case['investigation_id']
+        for node in ('sender', 'receiver'):
+            view = dict(self.profile, bases=[dict(id='erp', name='ERP', mode='server',
+                                                connection=f'Srvr={node};Ref=erp')], sources=[])
+            selection = profile_setup.inspect(self.state_dir, connection_id='new')['selection']
+            review = profile_setup.preview(self.state_dir, dict(selection=selection, edit=dict(view=view)))
+            profile_setup.apply(self.state_dir, review['plan'], expected_sha256=review['plan_sha256'])
+        refs = [row['reference'] for row in profile_catalogue.listing(self.state_dir)['connections']]
+        endpoint = '/api/profile-catalogue'
+        status, _, raw = self.request('POST', endpoint, dict(action='bind-preview',
+                                     expected_revision=case['revision'], references=refs))
+        self.assertEqual(status, 200, raw)
+        preview = json.loads(raw)
+        request = dict(action='bind-apply', plan=preview['plan'], plan_sha256=preview['plan_sha256'])
+        self.assertEqual(self.request('POST', endpoint, dict(request,
+                         plan=dict(preview['plan'], investigation_id=other['investigation_id'])))[0], 400)
+        status, _, raw = self.request('POST', endpoint, request)
+        self.assertEqual(status, 200, raw)
+        result = json.loads(raw)
+        self.assertEqual(result['investigation_revision'], 2)
+        self.assertEqual(len(result['connections']), 2)
+        self.assertEqual(self.server.configuration_result, (result['profile_revision'], 2))
+        status, _, raw = self.request('POST', endpoint, request)
+        self.assertEqual((status, json.loads(raw)['replayed']), (200, True))
+        status, _, raw = self.request('GET', '/api/context')
+        self.assertEqual(status, 200, raw)
+        self.assertEqual([row['reference'] for row in json.loads(raw)['named_connections']], refs)
+        self.assertEqual(investigations.load(self.state_dir, other['investigation_id']), other)
+        self.assertEqual(profiles.load_profile(self.state_dir), active)
+
+    def test_first_window_reads_starter_once_and_selects_one_base_for_its_case(self):
+        from time import monotonic, sleep
+        from unittest.mock import patch
+        from src.techexpert import discovery, investigations, profiles
+
+        case = investigations.create(self.state_dir, {'task': 'Медленно записывается документ'})
+        unrelated = profiles.save_profile(self.state_dir, self.profile, expected_revision=0)
+        starter = Path(self.temp.name) / 'ibases.v8i'
+        starter.write_text(''.join(
+            f'[{"Бухгалтерия" if n in (84, 129) else "База " + str(n)}]\n'
+            f'Connect=Srvr="one-c-{n}";Ref="acc";\nID=fixture-{n}\n'
+            for n in range(130)
+        ), encoding='utf-8-sig')
+        self.stop_server(self.server, self.thread)
+        with patch.object(discovery, 'default_starter_path', return_value=starter), \
+             patch.object(discovery, 'inspect_starter', wraps=discovery.inspect_starter) as reads, \
+             patch.object(discovery, 'inspect_ras', side_effect=AssertionError('startup contacted RAS')):
+            self.server, self.thread = self.start_server(investigation_id=case['investigation_id'], first_starter=True)
+            self.origin = self.server.origin
+            route = '/api/first-starter'
+            self.assertEqual(self.request('GET', route, token=False)[0], 401)
+            deadline = monotonic() + 4
+            while True:
+                status, _, raw = self.request('GET', route)
+                self.assertEqual(status, 200, raw)
+                found = json.loads(raw)
+                if found['status'] != 'checking' or monotonic() >= deadline:
+                    break
+                sleep(0.02)
+            self.assertEqual(found['status'], 'available')
+            self.assertEqual(len(found['bases']), 130)
+            rows = [base for base in found['bases'] if base['name'] == 'Бухгалтерия']
+            self.assertEqual(len(rows), 2)
+            base = next(row for row in rows if 'one-c-129;' in row['connection'])
+            self.assertEqual(json.loads(self.request('GET', route)[2]), found)
+            self.assertEqual(investigations.load(self.state_dir, case['investigation_id'])['revision'], case['revision'])
+            payload = dict(base_id=base['id'], expected_investigation_revision=case['revision'])
+            self.assertEqual(self.request('POST', route, payload)[0], 428)
+            bad = dict(payload, expected_investigation_revision=case['revision'] + 1)
+            headers = {'If-Match': '"profile-0"'}
+            self.assertEqual(self.request('POST', route, bad, headers=headers)[0], 409)
+            status, _, raw = self.request('POST', route, payload, headers=headers)
+            self.assertEqual(status, 200, raw)
+            saved = json.loads(raw)
+            self.assertEqual(saved['status'], 'saved')
+            self.assertEqual(saved['editor_view']['bases'], [base])
+            self.assertEqual(json.loads(self.request('POST', route, payload, headers=headers)[2]), saved)
+            self.assertEqual(reads.call_count, 1)
+        revised = investigations.load(self.state_dir, case['investigation_id'])
+        self.assertEqual(revised['revision'], case['revision'] + 1)
+        self.assertEqual(revised['profile_snapshot']['revision'], saved['profile_revision'])
+        self.assertEqual(self.server.configuration_result, (saved['profile_revision'], revised['revision']))
+        self.assertEqual(revised['profile_snapshot']['bases'][0]['registrations'][0]['entry_id'], 'fixture-129')
+        self.assertEqual(profiles.load_profile(self.state_dir), unrelated)
+
     def test_detailed_starter_registration_reaches_saved_graph_only_on_explicit_save(self):
         starter=Path(self.temp.name)/'ibases.v8i';entry='11111111-1111-1111-1111-111111111111'
         starter.write_text('[Accounting]\nConnect=File="C:\\Data\\Accounting";\nID='+entry+'\n',encoding='utf-8-sig')
@@ -867,6 +1073,75 @@ class GuiHTTPTests(unittest.TestCase):
         self.assertIn("frame-ancestors 'none'", headers['Content-Security-Policy'])
         self.assertEqual(headers['Referrer-Policy'], 'no-referrer')
         self.assertIn('no-store', headers['Cache-Control'])
+
+    def test_portal_shares_case_context_and_finds_bundled_knowledge(self):
+        from src.techexpert import investigations
+
+        case = investigations.create(self.state_dir, dict(task='Открытие карточки'))
+        self.server, _ = self.start_server(investigation_id=case['investigation_id'])
+        self.origin = self.server.origin
+        status, _, page = self.request('GET', '/', token=False)
+        self.assertEqual(status, 200)
+        for label in ('Подключения', 'Замеры', 'База знаний'):
+            self.assertIn(label.encode(), page)
+        status, _, raw = self.request('GET', '/api/observation-settings')
+        self.assertEqual(status, 200, raw)
+        self.assertEqual(json.loads(raw)['run']['investigation_id'], case['investigation_id'])
+        self.assertEqual(self.request('GET', '/api/knowledge', token=False)[0], 401)
+        _, _, raw = self.request('GET', '/api/knowledge')
+        self.assertEqual(json.loads(raw)['mode'], 'bundled')
+        _, _, raw = self.request('POST', '/api/knowledge/search', {'query':'SC01-LIFECYCLE'})
+        result = json.loads(raw)
+        card_id = result['cards'][0]['id']
+        self.assertEqual(card_id, 'SC01-LIFECYCLE')
+        status, _, raw = self.request('POST', '/api/knowledge/card', {'id':card_id,'digest':result['digest']})
+        self.assertEqual(status, 200, raw)
+        self.assertTrue(json.loads(raw)['body'])
+        self.assertFalse((self.state_dir / 'observation-runs').exists())
+
+    def test_portal_archive_keeps_its_exact_read_only_sandbox(self):
+        path = Path(self.temp.name) / 'library.zip'
+        with ZipFile(path, 'w') as archive:
+            for name in ('index.html', 'all-search.html', 'archives.html', 'registries.html'):
+                archive.writestr(name, '<!doctype html><head></head><h1>Research library</h1>')
+            archive.writestr('plugin/techexpert.py', 'not part of the browser library')
+        self.server, _ = self.start_server(expert_library=path)
+        self.origin = self.server.origin
+        self.assertEqual(self.request('GET', '/library/unknown/index.html', token=False)[0], 404)
+        status, _, raw = self.request('GET', '/api/knowledge')
+        self.assertEqual(status, 200, raw)
+        selected = json.loads(raw)
+        self.assertEqual(selected['mode'], 'archive')
+        url = selected['url']
+        self.assertNotIn(self.server.token, url)
+        path.write_bytes(b'different archive bytes')
+        status, headers, raw = self.request('GET', url, token=False)
+        self.assertEqual(status, 200, raw)
+        self.assertIn(b'Research library', raw)
+        self.assertIn('sandbox allow-scripts', headers['Content-Security-Policy'])
+        self.assertNotIn('allow-same-origin', headers['Content-Security-Policy'])
+        self.assertEqual(self.request('GET', url.replace('index.html','plugin/techexpert.py'), token=False)[0], 404)
+
+    def test_portal_reads_only_the_selected_cases_saved_timeline(self):
+        from src.techexpert import investigations, observation_runner, observation_timeline
+
+        case = investigations.create(self.state_dir, dict(task='Открытие карточки'))
+        self.server, _ = self.start_server(investigation_id=case['investigation_id'])
+        self.origin = self.server.origin
+        owned, other = 'a' * 64, 'b' * 64
+        route = '/api/observation-timeline'
+        with patch.object(observation_runner, 'latest', return_value={'run_id': owned, 'result_reference': {'run_id': owned}}) as latest, \
+             patch.object(observation_timeline, 'build', return_value={'case_title': '<Измерение>'}) as build:
+            self.assertEqual(self.request('POST', route, {'run_id':owned}, token=False)[0], 401)
+            self.assertEqual(self.request('POST', route, {'run_id':other})[0], 400)
+            build.assert_not_called()
+            status, _, raw = self.request('POST', route, {'run_id':owned})
+            self.assertEqual(status, 200, raw)
+            latest.assert_called_with(self.state_dir, case['investigation_id'])
+            build.assert_called_once_with(self.state_dir, owned)
+            html = json.loads(raw)['html']
+            self.assertIn('__PORTAL_FRAME_NONCE__', html)
+            self.assertNotIn('<Измерение>', html)
 
     def test_doctor_reports_this_helpers_state_directory(self):
         status,_,body=self.request('GET','/api/doctor')

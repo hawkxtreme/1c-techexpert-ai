@@ -16,6 +16,14 @@ from .sqlserver_queries import PERMISSION_FIELDS, normalize_window
 UNKNOWN_INFOBASE = dict(name='ИБ пока неизвестна', mode='unknown', connection='')
 
 
+def starter_edit(found, base_id):
+    base = next((row for row in found['bases'] if row['id'] == base_id), None)
+    if base is None:
+        raise InputError('Выберите базу из показанного списка.')
+    view = dict(schema_version=1, name=base['name'], bases=[base], sources=[])
+    return dict(view=view, base_registrations={base_id: found['registrations'][base_id]})
+
+
 class SetupProfile:
     def __init__(self, state, investigation_id=None):
         self.state = fs.safe(state)
@@ -81,6 +89,13 @@ class SetupProfile:
             return self.compose(view)
         registrations = {base['id']: found['registrations'][base['id']] for base in bases}
         return self.compose(view, base_registrations=registrations, discovery_resources=found.get('resources'))
+
+    def select_first_base(self, found, base_id):
+        """Name and save one displayed registration in the current setup scope."""
+        if self.saved is not None or self.changed:
+            raise InputError('Подключение уже настроено. Используйте редактор источников.')
+        self.compose(**starter_edit(found, base_id))
+        return self.save()
 
     def replace_base(self, base):
         view = self.view
@@ -219,15 +234,96 @@ def _invoke(state, action, request, *, limits=None):
     return json.loads(stream.getvalue())
 
 
-def check_source(state, graph, source_id, *, base_id=None, query=None, window=None, executor_id='terminal-setup'):
-    """Run one explicit check of the selected source without profile edits."""
-    from . import profile_files
+def check_source(state, graph, source_id, *, base_id=None, query=None, window=None,
+                 executor_id='terminal-setup', previous=None):
+    """Observe one selected source without editing the profile."""
+    from .operation_state import digest
 
+    if previous is not None and type(previous) is not dict:
+        raise InputError('Передайте результат предыдущей проверки источника.')
     view = effective_profile(graph)
     source = next((row for row in view['sources'] if row['id'] == source_id), None)
     if source is None:
         raise InputError('Источник отсутствует в текущих настройках.')
-    kind, settings = source['type'], source['settings']
+    if source['type'] == 'sql' and query is None:
+        query = 'capabilities'
+    observed = _check_selected_source(state, graph, source, base_id=base_id,
+                                      query=query, window=window, executor_id=executor_id)
+    if query == 'query_store':
+        window = normalize_window(window)
+    bases = sorted((base for base in view['bases'] if base['id'] in source['base_ids']),
+                   key=lambda base: base['id'])
+    scope = digest(dict(schema_version=1, source=source, bases=bases,
+                        base_id=base_id, query=query, window=window))
+    result = dict(observed, check_scope_sha256=scope)
+    if previous is not None:
+        result['comparison'] = _compare_checks(previous, result)
+    return result
+
+
+_CHECK_FIELDS = {'status': 'Исход проверки', 'reason': 'Причина',
+                 'platform_build': 'Сборка клиента'}
+_CAPABILITY_FIELDS = {'server_read': 'Права на показатели сервера',
+                      'database_read': 'Права на показатели базы',
+                      'query_store': 'Состояние Query Store',
+                      'all_stats': 'Видимость всех сеансов',
+                      'tracks_activity': 'Отслеживание активности',
+                      'tracks_counts': 'Накопительные счётчики',
+                      'statements_visible': 'Представление pg_stat_statements',
+                      'version': 'Версия СУБД'}
+_SCOPE_MESSAGE = 'Предыдущая проверка относится к другой или неизвестной области.'
+_PERMISSIONS = ('server_read', 'database_read', 'all_stats', 'tracks_activity', 'tracks_counts', 'statements_visible')
+
+
+def _access_fields(report):
+    from re import fullmatch
+
+    capabilities = report.get('capabilities')
+    capabilities = capabilities if type(capabilities) is dict else {}
+    observation = report.get('observation')
+    observation = observation if type(observation) is dict else {}
+    pairs = {key: report.get(key) for key in _CHECK_FIELDS}
+    pairs.update({key: capabilities.get(key) for key in _CAPABILITY_FIELDS})
+    pairs['visibility'] = observation.get('visibility')
+    for key, value in pairs.items():
+        if key in _PERMISSIONS:
+            if type(value) is bool:
+                yield key, value
+        elif key == 'version':
+            if type(value) is int:
+                yield key, value
+        elif type(value) is str and fullmatch(r'[A-Za-z0-9_.-]{1,80}', value):
+            yield key, value
+
+
+def _describe_access_value(value):
+    if type(value) is bool:
+        return 'есть' if value else 'нет'
+    return 'неизвестно' if value is None else str(value)
+
+
+def _compare_checks(previous, current):
+    if previous.get('check_scope_sha256') != current['check_scope_sha256']:
+        return dict(status='different_or_unknown_scope', changes=[], messages=[_SCOPE_MESSAGE])
+    before, after = dict(_access_fields(previous)), dict(_access_fields(current))
+    labels = {**_CHECK_FIELDS, **_CAPABILITY_FIELDS, 'visibility': 'Видимость выборки'}
+    changes, messages = [], []
+    for field, label in labels.items():
+        first, last = before.get(field), after.get(field)
+        if type(first) is type(last) and first == last:
+            continue
+        changes.append(dict(field=field, before=first, after=last))
+        messages.append(f'{label} — было «{_describe_access_value(first)}», стало «{_describe_access_value(last)}»')
+    if not changes:
+        messages.append('Результат совпадает с предыдущей проверкой')
+    return dict(status='changed' if changes else 'unchanged', changes=changes, messages=messages,
+                baseline='previous_report')
+
+
+def _check_selected_source(state, graph, source, *, base_id, query, window, executor_id):
+    from . import profile_files
+
+    source_id, kind, settings = source['id'], source['type'], source['settings']
     if kind != 'sql' and (base_id is not None or query is not None or window is not None):
         raise InputError('Выбор ИБ и запроса применяется к проверкам СУБД.')
     if kind == 'client':

@@ -162,6 +162,10 @@ class Server:
                 if action == tools.SETUP_ACTION:
                     response=self.setup.call(arguments,lambda:self._state_for_call(setup=True),entry['cancel'])
                     value=dict(jsonrpc='2.0',id=identifier,result=tools.result(response,version))
+                elif action == tools.OBSERVATION_ACTION:
+                    from .mcp_observation import execute
+                    response=execute(self._state_for_call(),arguments)
+                    value=dict(jsonrpc='2.0',id=identifier,result=tools.result(response,version))
                 else:
                     call=kernel.invoke(self._state_for_call(),action,arguments,wire_version=version,request_document=request,cancel_event=entry['cancel'])
                     value=(call,identifier)
@@ -171,6 +175,8 @@ class Server:
                 elif action == tools.SETUP_ACTION:
                     failure = dict(status='invalid_input', operation='init', stop_reason='setup_state_unavailable',
                                    message='Check the selected state path and access from this MCP session.')
+                elif action == tools.OBSERVATION_ACTION and isinstance(exc, InputError):
+                    failure = dict(status='invalid_input', operation='observation.monitor', message=str(exc))
                 elif action == 'context-read' and isinstance(exc, PermissionError):
                     from .context_disclosure import state_access_denied
                     failure = state_access_denied()

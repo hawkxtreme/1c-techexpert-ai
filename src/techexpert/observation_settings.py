@@ -8,14 +8,17 @@ from .inputs import InputError
 
 
 READER_CAPABILITY = 3
+RETENTION_READER_CAPABILITY = 4
+MAX_RETENTION_DAYS = 36500
 MAX_OBSERVATION_SECONDS = 7 * 86400
 MAX_STORAGE_BYTES = 64 * 1024**2
 MAX_RUNS = 32
-SUPPORTED_SOURCES = ('tj', 'jr', 'os', 'client', 'apdex')
+SUPPORTED_SOURCES = ('tj', 'jr', 'sql', 'os', 'client', 'apdex')
 _BUDGET = {'max_runs', 'max_seconds', 'min_gap_seconds'}
 _MEASUREMENT = {'start_condition', 'end_condition', 'target_seconds', 'target_reason', 'target_score', 'methodology_revision'}
 _FIELDS = {'operation', 'window_start', 'window_end', 'sources', 'responsible', 'verification',
            'max_bytes', 'collection_budget', 'measurement'}
+_SAVE_REQUEST = {'investigation_id', 'expected_revision', 'expected_profile_revision', 'form'}
 _SECRET = re.compile(r'(?:pwd|password|token|secret|authorization)\s*[=:]|://[^/]*@', re.I)
 
 
@@ -44,6 +47,8 @@ def _date(value):
 
 
 def validate_plan_options(plan):
+    if 'retention_days' in plan:
+        _integer(plan['retention_days'], 0, MAX_RETENTION_DAYS, 'Укажите срок хранения в целых днях от 0 до 36500.')
     measurement = plan.get('measurement')
     if 'measurement' in plan:
         if (type(measurement) is not dict or set(measurement) - _MEASUREMENT
@@ -88,7 +93,11 @@ def _sources(doc):
     for row in scoped['sources']:
         if row['type'] not in SUPPORTED_SOURCES:
             continue
-        entry = dict(id=row['id'], type=row['type'], base_names=[names[key] for key in row['base_ids']])
+        settings = row['settings']
+        entry = dict(id=row['id'], type=row['type'], base_names=[names[key] for key in row['base_ids']],
+                     node=row['host'] or None)
+        if row['type'] == 'sql':
+            entry['engine'] = settings.get('engine')
         if row['type'] == 'os':
             entry['collector'] = {key: row['settings'][key] for key in
                                   ('transport', 'role', 'duration_seconds', 'interval_seconds', 'max_bytes')}
@@ -96,23 +105,45 @@ def _sources(doc):
     return selected
 
 
-def _read_only(state, doc):
+def _read_only(state, doc, run=None):
+    from .observation_runner import latest
     from .os_observation import read_ledger
 
     current = doc['observation_plan']
-    return bool(current and (current['status'] != 'proposed' or current.get('collection_state') not in
+    run = latest(state, doc['investigation_id']) if run is None else run
+    active = run.get('investigation_revision') == doc['revision'] and (
+        run.get('worker_lock') or run.get('process_state') in ('running', 'starting', 'unknown'))
+    return active or bool(current and (current['status'] != 'proposed' or current.get('collection_state') not in
                              (None, 'unknown', 'not_started'))) or read_ledger(state, doc['investigation_id']) is not None
 
 
 def view(state, doc):
+    from .observation_runner import latest
+
     selected = _sources(doc)
+    run = latest(state, doc['investigation_id'])
     return dict(plan=doc['observation_plan'], sources=selected, operation=doc['episode'].get('operation'),
-                can_save=bool(selected) and not _read_only(state, doc),
-                profile_revision=doc['profile_snapshot']['revision'] if doc['profile_snapshot'] else None)
+                 can_save=bool(selected) and not _read_only(state, doc, run), run=run,
+                 investigation_revision=doc['revision'],
+                 profile_revision=doc['profile_snapshot']['revision'] if doc['profile_snapshot'] else None)
+
+
+def settings(state, identifier):
+    from . import investigations
+
+    return view(state, investigations.read_for_display(state, identifier))
+
+
+def save_request(state, request):
+    if type(request) is not dict or set(request) != _SAVE_REQUEST:
+        raise InputError('Укажите обращение, две ожидаемые ревизии и поля плана.')
+    saved = save(state, request['investigation_id'], request['form'], expected_revision=request['expected_revision'],
+                 expected_profile=request['expected_profile_revision'])
+    return view(state, saved)
 
 
 def prepare(doc, value):
-    if type(value) is not dict or set(value) != _FIELDS:
+    if type(value) is not dict or not _FIELDS <= set(value) <= _FIELDS | {'retention_days'}:
         raise InputError('Укажите параметры окна, выбранные источники, цель и пределы наблюдения.')
     scoped = {row['id']: row for row in _sources(doc)}
     ids = value['sources']
@@ -132,6 +163,8 @@ def prepare(doc, value):
         status='proposed', collection_state='not_started', start=begin.isoformat(), end=finish.isoformat(),
         measurement=value['measurement'], collection_budget=value['collection_budget'],
     )
+    if 'retention_days' in value:
+        plan['retention_days'] = value['retention_days']
     validate_plan_options(plan)
     return plan
 
@@ -139,6 +172,7 @@ def prepare(doc, value):
 def save(state, identifier, value, *, expected_revision, expected_profile):
     from . import investigations, profiles
     from .investigation_retention import writer
+    from .observation_runner import require_case_idle
 
     with writer(state, identifier):
         doc = investigations.read_for_display(state, identifier)
@@ -147,5 +181,6 @@ def save(state, identifier, value, *, expected_revision, expected_profile):
         profiles.require_profile_revision(doc['profile_snapshot'], expected_profile)
         if _read_only(state, doc):
             raise InputError('Действующий план доступен для просмотра. Сначала сверите состояние сбора в текущем чате.')
+        require_case_idle(state, identifier)
         plan = prepare(doc, value)
         return investigations._revise(state, identifier, {'observation_plan': plan}, expected_revision=expected_revision)

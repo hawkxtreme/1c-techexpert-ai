@@ -1,4 +1,5 @@
 """Explicit bounded discovery of configured registrations, not runtime ownership."""
+from collections import Counter
 import configparser
 from datetime import datetime,timezone
 import hashlib
@@ -62,25 +63,52 @@ def describe_connection(connection):
     return dict(mode='server' if len(present)==2 else 'unknown',connection=';'.join(_render('Srvr' if k=='srvr' else 'Ref',_text(v)) for k,v in present))
 
 
+def _starter_sections(text):
+    settings = dict(strict=True, interpolation=None, delimiters=('=',))
+    parser = configparser.RawConfigParser(**settings)
+    try:
+        parser.read_string(text)
+    except configparser.DuplicateSectionError:
+        # Display names may repeat, while options within each registration stay strict.
+        names = {}
+        lines = []
+        for line in text.splitlines(keepends=True):
+            header = parser.SECTCRE.match(line.strip())
+            if header and header['header'] != parser.default_section:
+                identifier = 'registration-' + str(len(names))
+                names[identifier] = header['header']
+                indent = line[:len(line) - len(line.lstrip())]
+                line = indent + '[' + identifier + ']\n'
+            lines.append(line)
+        parser = configparser.RawConfigParser(**settings)
+        parser.read_string(''.join(lines))
+        return parser, names
+    return parser, {name: name for name in parser.sections()}
+
+
 def inspect_starter(path):
     """Read exactly the selected list, including explicitly selected shared lists."""
     source=os.path.abspath(os.fspath(path));_text(source)
     data=read_snapshot(path,1024*1024)
     try:text=data.decode('utf-8-sig');encoding='utf-8'
     except UnicodeDecodeError:text=data.decode('cp1251');encoding='cp1251_legacy'
-    parser=configparser.RawConfigParser(strict=True,interpolation=None,delimiters=('=',))
-    try:parser.read_string(text)
-    except configparser.Error as exc:raise InputError('unsupported or ambiguous starter list') from exc
+    try:
+        parser, names = _starter_sections(text)
+    except configparser.Error as exc:
+        raise InputError('unsupported or ambiguous starter list') from exc
+    counts = Counter(names[section] for section in parser.sections())
     if len(parser.sections())>1000:raise InputError('starter registration count exceeds limit')
     bases=[];registrations={};seen=set();digest=hashlib.sha256(data).hexdigest();captured=datetime.now(timezone.utc).isoformat()
     for section in parser.sections():
         connection=parser.get(section,'Connect',fallback='')
         if not connection:continue
-        name=_text(section,120);entry_id=_text(parser.get(section,'ID',fallback=''),128,empty=True)
+        name=_text(names[section],120);entry_id=_text(parser.get(section,'ID',fallback=''),128,empty=True)
+        if counts[names[section]] > 1 and not entry_id:
+            raise InputError('ambiguous repeated starter name without registration ID')
         if entry_id and entry_id.casefold() in seen:raise InputError('duplicate or ambiguous starter entry ID')
         if entry_id:seen.add(entry_id.casefold())
         description=describe_connection(connection)
-        identity=hashlib.sha256((source+'\0'+('ID='+entry_id.casefold() if entry_id else section)).encode()).hexdigest()[:16]
+        identity=hashlib.sha256((source+'\0'+('ID='+entry_id.casefold() if entry_id else names[section])).encode()).hexdigest()[:16]
         bases.append(dict(id=identity,name=name,**description))
         registrations[identity]=[dict(kind='starter',source_path=source,source_sha256=digest,entry_id=entry_id,entry_name=name,
             mode=description['mode'],connection=description['connection'],captured_at=captured)]
@@ -89,6 +117,26 @@ def inspect_starter(path):
                      'No common-list reference, publication, database, log path or source repository was opened.'])
     if len(json.dumps(result,ensure_ascii=False).encode())>8*1024*1024:raise InputError('starter discovery result exceeds limit')
     return result
+
+
+def inspect_default_starter():
+    """Snapshot the executor's standard list for an explicitly opened setup."""
+    path = default_starter_path()
+    if path is None or not path.is_absolute():
+        return dict(status='unavailable', message='Путь к списку стартера неизвестен.', bases=[])
+    try:
+        found = inspect_starter(path)
+    except FileNotFoundError:
+        return dict(status='missing', message='Стандартный список баз 1С отсутствует.', bases=[])
+    except OSError:
+        return dict(status='unreadable', message='Не удалось прочитать стандартный список баз 1С. Проверьте доступ.', bases=[])
+    except InputError:
+        return dict(status='invalid', message='Стандартный список баз 1С не удалось разобрать.', bases=[])
+    bases = [base for base in found['bases'] if base['connection']]
+    if not bases:
+        return dict(status='empty', message='В стандартном списке нет баз с известным адресом.', bases=[])
+    return dict(status='available', message='', bases=bases,
+                registrations={base['id']: found['registrations'][base['id']] for base in bases})
 
 
 def inspect_ras(endpoint,*,executable='rac',docker_container=None,cluster=None,infobase=None,properties_via='ras'):

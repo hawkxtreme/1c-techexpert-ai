@@ -95,6 +95,103 @@ class IncidentDraftTests(unittest.TestCase):
             self.assertEqual(result['url'],response['url'])
             self.assertEqual(record(state,preview['draft_id'],'owner/repository',response,expected_sha256=preview['preview_sha256'],expected_action_sha256=action['action_sha256']),result)
 
+    def test_reported_issue_review_projects_the_five_public_queue_states(self):
+        from src.techexpert.github_case_review import review
+
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp)
+            investigation = self.investigation(state)
+            preview = self.api.prepare(state, investigation['investigation_id'])
+            selection = dict(expected_sha256=preview['preview_sha256'])
+            draft, repository = preview['draft_id'], 'owner/repository'
+            plan = self.api.send_plan(state, draft, repository, **selection)
+            with self.assertRaisesRegex(ValueError, 'no verified submission'):
+                review(state, draft, repository, **selection)
+            issue = 'https://github.com/owner/repository/issues/7'
+            response = dict(url=issue, title=preview['title'], body=preview['body'])
+            self.api.record_submission(state, draft, repository, response,
+                                       expected_action_sha256=plan['action_sha256'], **selection)
+            request = review(state, draft, repository, **selection)
+            self.assertEqual(request['action'], 'read_github_review_via_current_harness')
+            self.assertEqual(request['issue_number'], 7)
+            self.assertTrue(request['read_only'])
+            self.assertFalse(request['network_started'])
+            self.assertTrue({'title', 'body', 'attachments'}.isdisjoint(request))
+            comment = issue + '#issuecomment-11'
+            decision = dict(url=comment, author_association='MEMBER', has_explanation=True)
+            readback = dict(url=issue, observed_at='2026-11-30T17:02:00+03:00')
+            for label, queue_status, issue_state in (
+                ('case:received', 'received', 'open'),
+                ('case:clarification', 'needs_clarification', 'open'),
+                ('case:review', 'in_review', 'open'),
+                ('case:accepted', 'accepted', 'closed'),
+                ('case:declined', 'declined', 'closed'),
+            ):
+                with self.subTest(label=label):
+                    observation = dict(readback, state=issue_state, labels=['knowledge', label])
+                    if issue_state == 'closed':
+                        observation['decision'] = decision
+                    result = review(state, draft, repository, readback=observation, **selection)
+                    self.assertEqual(result['status'], queue_status)
+                    self.assertEqual(result['observed_at'], '2026-11-30T14:02:00+00:00')
+                    self.assertEqual(result['decision_url'], comment if issue_state == 'closed' else None)
+                    self.assertFalse(result['network_started'])
+
+    def test_review_uses_exact_historical_submission_and_requires_decline_evidence(self):
+        from src.techexpert.github_case_review import review
+
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp)
+            preview = self.api.prepare(state, self.investigation(state)['investigation_id'])
+            draft, repository = preview['draft_id'], 'owner/repository'
+            selection = dict(expected_sha256=preview['preview_sha256'])
+            plan = self.api.send_plan(state, draft, repository, **selection)
+            issue = 'https://github.com/owner/repository/issues/8'
+            response = dict(url=issue, title=preview['title'], body=preview['body'])
+            self.api.record_submission(state, draft, repository, response,
+                                       expected_action_sha256=plan['action_sha256'], **selection)
+            self.api.edit(state, draft, title='Edited', body='Current draft was revised', **selection)
+            with self.assertRaises(ValueError):
+                review(state, draft, repository, **selection)
+            selection['draft_revision'] = preview['revision']
+            self.assertEqual(review(state, draft, repository, **selection)['issue_url'], issue)
+
+            observed = dict(url=issue, state='closed', labels=['case:declined'],
+                            observed_at='2026-11-30T14:02:00Z')
+            statuses = [
+                (dict(observed, labels=['knowledge']), 'awaiting_queue_label'),
+                (dict(observed, labels=['case:declined', 'case:review']), 'conflicting_queue_labels'),
+                (dict(observed, state='open'), 'inconsistent_issue_state'),
+                (observed, 'decline_explanation_unverified'),
+                (dict(observed, decision=dict(url=issue+'#issuecomment-1',
+                                             author_association='CONTRIBUTOR', has_explanation=True)),
+                 'decline_explanation_unverified'),
+            ]
+            for record, expected in statuses:
+                with self.subTest(expected=expected):
+                    result = review(state, draft, repository, readback=record, **selection)
+                    self.assertEqual(result['status'], expected)
+                    self.assertNotIn('decision_url', result)
+            for invalid in (
+                dict(observed, url='https://github.com/owner/repository/issues/9'),
+                dict(observed, observed_at='2026-11-30T14:02:00'),
+                dict(observed, decision=dict(url='https://github.com/owner/repository/issues/9#issuecomment-1',
+                                             author_association='OWNER', has_explanation=True)),
+                dict(observed, body='a private body must never enter the status projection'),
+            ):
+                with self.subTest(fields=list(invalid)), self.assertRaises(ValueError):
+                    review(state, draft, repository, readback=invalid, **selection)
+
+            input_file = state / 'selected-issue.json'
+            input_file.write_text(json.dumps(dict(observed, labels=['case:accepted'])), encoding='utf-8')
+            root = Path(__file__).resolve().parents[1]
+            call = subprocess.run([sys.executable, '-B', '-X', 'utf8', str(root/'techexpert.py'),
+                                   '--state-dir', str(state), 'incident-review', draft, '--repository', repository,
+                                   '--revision', str(preview['revision']), '--expected-sha256', preview['preview_sha256'],
+                                   '--readback', str(input_file)], capture_output=True, timeout=30, cwd=root)
+            self.assertEqual(call.returncode, 0, call.stderr)
+            self.assertEqual(json.loads(call.stdout)['status'], 'accepted')
+
     def test_source_corruption_refuses_a_prepared_draft(self):
         from src.techexpert.artifacts import artifact_folder
         with tempfile.TemporaryDirectory() as temp:

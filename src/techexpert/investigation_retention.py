@@ -87,6 +87,9 @@ def iter_saved_plans(state):
 
 
 def _related_operations(state, identifier):
+    from .observation_runner import require_case_idle
+
+    require_case_idle(state, identifier, protect_retained=True)
     from .operations import TERMINAL
     found = []
     for folder, plan in iter_saved_plans(state):
