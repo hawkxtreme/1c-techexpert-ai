@@ -9,10 +9,14 @@ from .inputs import InputError
 
 READER_CAPABILITY = 3
 RETENTION_READER_CAPABILITY = 4
+CHART_THRESHOLD_READER_CAPABILITY = 5
 MAX_RETENTION_DAYS = 36500
 MAX_OBSERVATION_SECONDS = 7 * 86400
 MAX_STORAGE_BYTES = 64 * 1024**2
 MAX_RUNS = 32
+MAX_CHART_THRESHOLDS = 32
+CHART_METRICS = {'sql_wait_seconds': 'sql', 'sql_blocking_sessions': 'sql',
+                 'process_cpu_cores': 'os', 'disk_queue_requests': 'os'}
 SUPPORTED_SOURCES = ('tj', 'jr', 'sql', 'os', 'client', 'apdex')
 _BUDGET = {'max_runs', 'max_seconds', 'min_gap_seconds'}
 _MEASUREMENT = {'start_condition', 'end_condition', 'target_seconds', 'target_reason', 'target_score', 'methodology_revision'}
@@ -46,7 +50,49 @@ def _date(value):
     return date
 
 
-def validate_plan_options(plan):
+def _validate_chart_thresholds(plan, profile):
+    from .profile_resources import effective_profile
+
+    rules = plan['chart_thresholds']
+    if type(rules) is not list or len(rules) > MAX_CHART_THRESHOLDS:
+        raise InputError('Укажите до 32 порогов графиков в плане замера.')
+    sources = {row['id']: row for row in effective_profile(profile)['sources']
+               if row['id'] in plan['sources']} if profile else {}
+    seen = set()
+    for rule in rules:
+        required = {'source_id', 'base_id', 'metric', 'limit'}
+        if type(rule) is not dict or not required <= rule.keys() <= required | {'instance'}:
+            raise InputError('Для порога укажите метрику, источник, ИБ и значение.')
+        metric = _text(rule['metric'], 48)
+        source_id = _text(rule['source_id'], 128)
+        base_id = _text(rule['base_id'], 128)
+        if any(normalized != rule[key] for key, normalized in (('metric', metric), ('source_id', source_id), ('base_id', base_id))):
+            raise InputError('Используйте идентификаторы источника, ИБ и метрики без пробелов по краям.')
+        source = sources.get(source_id)
+        if not source or base_id not in source['base_ids'] or source['type'] != CHART_METRICS.get(metric):
+            raise InputError('Порог должен относиться к источнику и ИБ из сохранённого плана.')
+        if source['type'] == 'sql' and not source['settings'].get('databases', {}).get(base_id):
+            raise InputError('Укажите имя базы в настройках SQL для выбранного порога.')
+        if metric == 'sql_wait_seconds' and source['settings'].get('engine') != 'sqlserver':
+            raise InputError('Этот источник не предоставляет длительность ожидания SQL.')
+        limit = rule['limit']
+        if (type(limit) not in (int, float) or not 0 <= limit <= 10**9
+                or metric == 'sql_blocking_sessions' and type(limit) is not int):
+            raise InputError('Проверьте значение порога для выбранной метрики.')
+        if ('instance' in rule) != (metric == 'disk_queue_requests'):
+            raise InputError('Укажите имя диска только для порога очереди диска.')
+        instance = _text(rule['instance'], 120) if 'instance' in rule else None
+        if instance != rule.get('instance'):
+            raise InputError('Скопируйте точное имя диска из измерений источника.')
+        key = (source_id, base_id, metric, instance)
+        if key in seen:
+            raise InputError('У этого источника и ИБ уже есть порог для выбранной метрики.')
+        seen.add(key)
+
+
+def validate_plan_options(plan, profile=None):
+    if 'chart_thresholds' in plan:
+        _validate_chart_thresholds(plan, profile)
     if 'retention_days' in plan:
         _integer(plan['retention_days'], 0, MAX_RETENTION_DAYS, 'Укажите срок хранения в целых днях от 0 до 36500.')
     measurement = plan.get('measurement')
@@ -143,7 +189,7 @@ def save_request(state, request):
 
 
 def prepare(doc, value):
-    if type(value) is not dict or not _FIELDS <= set(value) <= _FIELDS | {'retention_days'}:
+    if type(value) is not dict or not _FIELDS <= set(value) <= _FIELDS | {'retention_days', 'chart_thresholds'}:
         raise InputError('Укажите параметры окна, выбранные источники, цель и пределы наблюдения.')
     scoped = {row['id']: row for row in _sources(doc)}
     ids = value['sources']
@@ -165,7 +211,9 @@ def prepare(doc, value):
     )
     if 'retention_days' in value:
         plan['retention_days'] = value['retention_days']
-    validate_plan_options(plan)
+    if 'chart_thresholds' in value:
+        plan['chart_thresholds'] = value['chart_thresholds']
+    validate_plan_options(plan, doc['profile_snapshot'])
     return plan
 
 

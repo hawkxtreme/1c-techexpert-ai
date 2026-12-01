@@ -250,7 +250,7 @@ def _validate(state_dir,doc):
     doc['unfinished_tool_runs']=[r['id'] for r in runs if r['status']=='running']
     plan=doc['observation_plan']
     if plan is not None:
-        _object(plan,('operations','sources','metrics','thresholds','duration_seconds','max_bytes','responsible','rollback','verification','status','evidence','start','end','collection_method','collection_state','rotation','measurement','collection_budget','retention_days'),
+        _object(plan,('operations','sources','metrics','thresholds','duration_seconds','max_bytes','responsible','rollback','verification','status','evidence','start','end','collection_method','collection_state','rotation','measurement','collection_budget','retention_days','chart_thresholds'),
                 ('operations','sources','metrics','duration_seconds','max_bytes','responsible','rollback','verification','status'))
         for key in ('operations','sources','metrics','thresholds'):
             if key in plan:_texts(plan[key],100)
@@ -273,7 +273,7 @@ def _validate(state_dir,doc):
         if len(dates)==2 and (dates[1]-dates[0]).total_seconds()!=plan['duration_seconds']:raise InputError('observation window disagrees with duration')
         from .observation_settings import validate_plan_options
 
-        validate_plan_options(plan)
+        validate_plan_options(plan, doc['profile_snapshot'])
     improvement=doc['improvement']
     if improvement is not None:
         _object(improvement,('applied','comparability','effect','goal','recurrence','window','evidence'),('applied','comparability','effect','goal','recurrence','window','evidence'))

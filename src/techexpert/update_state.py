@@ -263,11 +263,14 @@ def inspect_state(state):
                             if 'stage_decision' in report:
                                 schemas['investigation-progress'].add(investigation_progress.FORMAT)
                             observation = report.get('observation_plan') or {}
-                            if {'measurement', 'collection_budget', 'retention_days'} & observation.keys():
-                                from .observation_settings import READER_CAPABILITY, RETENTION_READER_CAPABILITY, validate_plan_options
+                            if {'measurement', 'collection_budget', 'retention_days', 'chart_thresholds'} & observation.keys():
+                                from .observation_settings import (READER_CAPABILITY, RETENTION_READER_CAPABILITY,
+                                                                     CHART_THRESHOLD_READER_CAPABILITY, validate_plan_options)
 
-                                validate_plan_options(observation)
-                                if 'retention_days' in observation:
+                                validate_plan_options(observation, report.get('profile_snapshot'))
+                                if 'chart_thresholds' in observation:
+                                    schemas['investigation-progress'].add(CHART_THRESHOLD_READER_CAPABILITY)
+                                elif 'retention_days' in observation:
                                     schemas['investigation-progress'].add(RETENTION_READER_CAPABILITY)
                                 else:
                                     schemas['investigation-progress'].add(READER_CAPABILITY)

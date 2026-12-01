@@ -24,6 +24,14 @@ h2{font-size:19px}
 .key .event{background:var(--yellow);border:1px solid #333;transform:rotate(45deg);width:7px;height:7px;margin:0 2px}
 .key .snapshot{border-radius:50%;background:#242424;width:7px;height:7px}
 .key .interval{height:2px;background:#242424}
+.key .threshold{height:0;width:13px;border-top:2px dashed #656562}
+.key .within,.key .above{height:3px;width:12px}
+.key .within{background:#17653a}
+.key .above{background:#b42318}
+#series .chart-state{display:block;width:fit-content;margin:3px 0;padding:2px 6px;border-radius:4px;font-size:12px;line-height:1.45;color:#474745;background:#f0f0ee}
+#series .chart-state[data-state=within]{color:#145633;background:#e6f4ea}
+#series .chart-state[data-state=above]{color:#9e2119;background:#fcece9}
+.plot-label .plot-threshold{font-weight:650;color:#454542}
 .key .gap{border:1px solid #aaa;background:repeating-linear-gradient(135deg,#eee 0 2px,#bbb 2px 3px,#eee 3px 6px)}
 .plot-row,.axis-row{display:grid;grid-template-columns:minmax(138px,.32fr) minmax(0,1fr);align-items:center;gap:12px}
 .plot-row{border-top:1px solid var(--line);min-height:59px}
@@ -41,7 +49,7 @@ h2{font-size:19px}
 #moment-day{color:#e6e6e6}
 #slice-nav{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;padding:10px 16px;border-bottom:1px solid var(--line)}
 #jump{display:flex;gap:6px;flex-wrap:wrap}
-#series article{padding:10px 16px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+#series article{padding:8px 16px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 #series h3{margin:0 0 4px;color:var(--muted);font-size:12px;font-weight:600}
 #series p{margin:0}
 #series details{margin-top:5px;font-size:12px}
@@ -67,7 +75,7 @@ code{overflow-wrap:anywhere}
 <div class="chart-layout">
   <section class="panel chart-panel" aria-labelledby="title">
     <div class="chart-heading"><h2 id="title">Хронология эпизода</h2><span id="event-label" hidden></span></div>
-    <div id="legend"><span class="key"><i class="event" aria-hidden="true"></i>Событие 1С</span><span class="key"><i class="snapshot" aria-hidden="true"></i>Снимок SQL</span><span class="key"><i class="interval" aria-hidden="true"></i>Интервал измерения</span><span class="key"><i class="gap" aria-hidden="true"></i>Нет данных</span></div>
+    <div id="legend"><span class="key"><i class="event" aria-hidden="true"></i>Событие 1С</span><span class="key"><i class="snapshot" aria-hidden="true"></i>Снимок SQL</span><span class="key"><i class="interval" aria-hidden="true"></i>Интервал измерения</span><span class="key"><i class="gap" aria-hidden="true"></i>Нет данных</span><span class="key"><i class="threshold" aria-hidden="true"></i>Порог</span><span class="key"><i class="within" aria-hidden="true"></i>В пределах порога</span><span class="key"><i class="above" aria-hidden="true"></i>Превышение</span></div>
     <div class="axis-row"><span>Время, UTC</span><div id="ticks" aria-hidden="true"></div></div>
     <div id="plot"></div>
     <div class="axis-row ruler"><label for="moment">Выбрать момент</label><input id="moment" type="range" min="0" value="0" step="1"></div>
@@ -159,9 +167,9 @@ function renderPoint(point, measure) {
       [row.device,row.metric,row.value===null ? stateName(row.status) : rounded(row.value)+' '+(row.unit==='requests'?'запросы':row.unit)]));
     if(grid) box.append(grid);
     else box.append(el('p',stateName(point.status)));
-  } else if(point.kind==='sql_wait' || point.kind==='sql_block') {
+  } else if(['sql_wait','sql_wait_duration','sql_block'].includes(point.kind)) {
     box.append(el('p',[point.database,stateName(point.status)].filter(Boolean).join(' · ')));
-    const grid=point.kind==='sql_wait'
+    const grid=point.kind!=='sql_block'
       ? table(['Сеанс','Блокирует','Ожидание','мс'],point.rows.map(row =>
         [row.session_id,row.blocking_session_id ?? row.blocking_sessions?.join(', '),row.wait_type,row.wait_duration_ms]))
       : table(['Сеанс','Вход по часам сервера','Задач ждут'],point.rows.map(row =>
@@ -183,13 +191,35 @@ const clockTime=(value, milliseconds=false)=>new Intl.DateTimeFormat('ru-RU',{
   timeZone:'UTC',hour:'2-digit',minute:'2-digit',second:'2-digit',
   ...(milliseconds ? {fractionalSecondDigits:3} : {})
 }).format(value);
-const diskQueue=metric=>metric.metric==='disk.queue' && metric.unit==='requests';
+const diskQueue=metric=>['disk.avg_queue','disk.queue'].includes(metric.metric) && metric.unit==='requests';
 const eventName=event=>({EXCP:'Исключение 1С',TTIMEOUT:'Тайм-аут ожидания',TDEADLOCK:'Взаимная блокировка'})[event]||event;
 const sessionCount=sample=>['observed','visible_empty'].includes(sample.status)
   ? new Set(sample.rows.map(row=>row.session_id).filter(Number.isInteger)).size : null;
 const seriesKey=(point,detail='')=>JSON.stringify([point.evidence?.profile_source_id,
   point.evidence?.base_id,point.node,point.pid,point.process_started_at,detail]);
 
+const stateColor={within:'#17653a',above:'#b42318'};
+const thresholdUnits={sql_wait_duration:'с',sql_block:'сеансов',process_cpu:'ядра',disk:'запр.'};
+function pointAssessment(point) {
+  if(point.kind!=='condition') return point.assessment;
+  if(!Number.isFinite(point.minimum)) return null;
+  const state=({at_or_above_threshold:'above',below_threshold:'within'})[point.status]
+    || (Number.isFinite(point.value)?'unverified':'missing');
+  return {state,limit:point.minimum,value:point.value,lower_bound_only:point.lower_bound_only,inclusive:true};
+}
+function thresholdText(assessment, unit) {
+  if(!assessment) return '';
+  const value=assessment.value;
+  if(assessment.scope_verified===false && Number.isFinite(value)) return 'База или СУБД снимка не совпадает с планом';
+  const names={above:assessment.inclusive?'Порог достигнут':'Выше порога',within:'В пределах порога',
+    missing:'Нет данных',unverified:'Недостаточно данных'};
+  const measured=Number.isFinite(value) ? (assessment.lower_bound_only?'не менее ':'')+rounded(value)+' '+unit+' · ' : '';
+  return names[assessment.state]+' · '+measured+'порог '+rounded(assessment.limit)+' '+unit;
+}
+function chartUnit(lane,point) {
+  return lane.kind==='condition' ? ({percent:'%',requests:'запр.',blocking_sessions:'сеансов'})[point?.unit] || ''
+    : thresholdUnits[lane.kind] || '';
+}
 function geometry(lane) {
   const shape=lane.kind==='journal' ? 'journal'
     : lane.kind==='process_cpu'||lane.kind==='disk' ? 'interval' : 'snapshot';
@@ -204,25 +234,41 @@ function geometry(lane) {
     if(lane.kind==='disk') {
       const queues=point.metrics.filter(diskQueue);
       if(!queues.length) values.push({...place,value:null,key:seriesKey(point)});
-      for(const metric of queues) values.push({...place,value:metric.value,key:seriesKey(point,metric.device)});
+      for(const metric of queues) {
+        const value=metric.assessment ? metric.assessment.value : metric.value;
+        values.push({...place,value,key:seriesKey(point,metric.device),assessment:metric.assessment});
+      }
     } else {
-      const value=shape==='journal' ? 1 : lane.kind.startsWith('sql_') ? sessionCount(point) : point.value;
-      values.push({...place,value,key:seriesKey(point,point.database)});
+      const assessment=pointAssessment(point);
+      let value=point.value;
+      if(shape==='journal') value=1;
+      if(lane.kind==='sql_wait'||lane.kind==='sql_block') value=assessment ? assessment.value : sessionCount(point);
+      if(Object.hasOwn(point,'plot_value')) value=point.plot_value;
+      values.push({...place,value,key:seriesKey(point,point.database),assessment});
     }
   }
-  return {shape,values,maximum:values.reduce((max,item)=>Number.isFinite(item.value)?Math.max(max,item.value):max,0)};
+  const limits=new Set(values.map(item=>item.assessment?.limit ?? null));
+  const limit=limits.size===1 ? [...limits][0] : null;
+  const maximum=values.reduce((max,item)=>Math.max(max,Number.isFinite(item.value)?item.value:0,item.assessment?.limit ?? 0),0);
+  return {shape,values,maximum,limit};
 }
-const palette=['#272727','#79691c','#606060','#876c00'];
+const palette=['#353535','#696969','#555','#858585'];
 const charts=documentData.series.map(lane=>{
   const graph=geometry(lane);
   const label=el('div'); label.className='plot-label';
   const name=lane.kind==='disk'?'Очередь диска':captions[lane.kind]||lane.title;
-  const unit=({process_cpu:'с CPU за интервал',disk:'запросов',sql_wait:'сеансов',sql_block:'сеансов'})[lane.kind];
+  const cpuSeconds=lane.kind==='process_cpu' && !lane.points.some(point=>Object.hasOwn(point,'plot_value'));
+  const unit=cpuSeconds?'с CPU за интервал':lane.kind==='sql_wait'?'сеансов':chartUnit(lane,lane.points[0]);
   const hasValues=graph.values.some(row=>Number.isFinite(row.value));
   label.append(el('strong',name));
   const scope=Array.from(new Set(lane.points.flatMap(point=>[point.database || point.node || point.base_name].filter(Boolean))));
   if(scope.length) label.append(el('small',scope.length===1 ? scope[0] : 'Источников: '+scope.length));
   label.append(el('small',hasValues ? (unit ? '0–'+rounded(graph.maximum)+' '+unit : 'Отметки источника') :'Нет данных'));
+  if(lane.kind!=='journal' && (hasValues || graph.limit!==null)) {
+    const limits=graph.values.some(row=>row.assessment);
+    const target=graph.limit!==null ? 'Порог '+rounded(graph.limit)+' '+unit : limits?'Пороги заданы по источникам':'Порог не задан';
+    const note=el('small',target);note.className='plot-threshold';label.append(note);
+  }
   const canvas=el('canvas');
   canvas.setAttribute('aria-hidden','true');
   const row=el('div'); row.className='plot-row'; row.dataset.lane=lane.kind;
@@ -246,7 +292,7 @@ function hatch(ctx,left,right,top,bottom) {
   ctx.stroke(); ctx.restore();
 }
 function drawPlot(selected) {
-  for(const {lane,canvas,shape,values,maximum} of charts) {
+  for(const {lane,canvas,shape,values,maximum,limit} of charts) {
     const width=canvas.clientWidth,height=canvas.clientHeight,ratio=devicePixelRatio||1;
     if(!width||!height) continue;
     if(canvas.width!==Math.round(width*ratio)||canvas.height!==Math.round(height*ratio)) {
@@ -282,7 +328,8 @@ function drawPlot(selected) {
           hatch(ctx,left-(shape==='snapshot'?2:0),right+(shape==='snapshot'?2:0),top,bottom);
           previous=null; continue;
         }
-        ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=1.5;
+        const measuredColor=stateColor[item.assessment?.state] || color;
+        ctx.strokeStyle=measuredColor;ctx.fillStyle=measuredColor;ctx.lineWidth=stateColor[item.assessment?.state] ? 2 : 1.5;
         if(shape==='interval') {
           ctx.beginPath();ctx.moveTo(left,y(item.value));ctx.lineTo(right,y(item.value));
           if(previous?.end===item.start) {ctx.moveTo(left,y(previous.value));ctx.lineTo(left,y(item.value));}
@@ -298,12 +345,23 @@ function drawPlot(selected) {
         ctx.closePath();ctx.fill();if(focused)ctx.stroke();
       }
     }
+    if(limit!==null) {
+      ctx.strokeStyle='#656562'; ctx.lineWidth=1; ctx.setLineDash([6,4]);
+      ctx.beginPath();ctx.moveTo(0,y(limit));ctx.lineTo(width,y(limit));ctx.stroke();ctx.setLineDash([]);
+    }
     if(Number.isFinite(trigger)&&trigger>=lower&&trigger<=upper) {
       ctx.strokeStyle='#d3b400';ctx.setLineDash([3,3]);ctx.lineWidth=1;
       ctx.beginPath();ctx.moveTo(x(trigger),0);ctx.lineTo(x(trigger),height);ctx.stroke();ctx.setLineDash([]);
     }
     ctx.strokeStyle='#aa8e00';ctx.lineWidth=1.5;
     ctx.beginPath();ctx.moveTo(x(selected),0);ctx.lineTo(x(selected),height);ctx.stroke();
+    if(shape==='snapshot') {
+      for(const item of values) {
+        const color=stateColor[item.assessment?.state];
+        if(item.start!==selected || !color || !Number.isFinite(item.value)) continue;
+        ctx.fillStyle=color;ctx.beginPath();ctx.arc(x(selected),y(item.value),3.4,0,Math.PI*2);ctx.fill();
+      }
+    }
     const journalTrigger=lane.kind==='journal' && values.some(item=>item.point.role==='event' && item.start===trigger);
     if(journalTrigger&&selected===trigger) {
       const at=x(trigger),middle=height/2;
@@ -324,12 +382,30 @@ function describe(lane,point) {
     const queue=point.metrics.find(diskQueue);
     return queue ? 'Очередь диска · '+stateName(queue.status) : 'Очередь диска не измерялась';
   }
+  if(lane.kind==='sql_wait_duration') return Number.isFinite(point.value) ? rounded(point.value)+' с' : stateName(point.status);
   if(lane.kind.startsWith('sql_')) {
     const count=sessionCount(point);
     return count===null ? stateName(point.status) : 'Сеансов в снимке: '+count+(point.truncated?' · выборка усечена':'');
   }
   if(lane.kind==='journal') return eventName(point.event) || 'Запись журнала';
   return stateName(point.status);
+}
+function appendAssessments(card,lane,point) {
+  if(lane.kind==='journal') return [];
+  let checks=[{assessment:pointAssessment(point), measured:point.value ?? sessionCountIfSQL(lane,point)}];
+  if(lane.kind==='disk') checks=point.metrics.filter(diskQueue)
+    .map(metric=>({scope:metric.device,assessment:metric.assessment,measured:metric.value}));
+  return checks.map(({scope,assessment,measured})=>{
+    const state=assessment?.state || (Number.isFinite(measured)?'not_configured':'missing');
+    const message=thresholdText(assessment,chartUnit(lane,point)) || (state==='missing'?'Нет данных':'Порог не задан');
+    const label=(scope ? scope+' · ' : '')+message;
+    const badge=el('p',label);badge.className='chart-state';badge.dataset.state=state;
+    card.append(badge);
+    return label;
+  });
+}
+function sessionCountIfSQL(lane,point) {
+  return ['sql_wait','sql_block'].includes(lane.kind) ? sessionCount(point) : null;
 }
 let currentSlice='';
 function render() {
@@ -361,8 +437,9 @@ function render() {
         const context=[source,offset ? (Date.parse(row.at)>selected?'после':'до')+' выбранного момента на '+rounded(offset/1000)+' с':''].filter(Boolean).join(' · ');
         card.append(part);
         if(context) card.append(el('small',context));
+        const assessment=appendAssessments(card,lane,row);
         const details=renderPoint(row,selected);detail.append(details);
-        summary.push(name+' — '+line+(source?' · '+source:'')+'\n'+Array.from(details.querySelectorAll('p,small,tr'),node=>node.matches('tr') ? Array.from(node.cells,cell=>cell.textContent).join(' / ') : node.textContent).join(' · '));
+        summary.push(name+' — '+line+(source?' · '+source:'')+(assessment.length?' · '+assessment.join(' / '):'')+'\n'+Array.from(details.querySelectorAll('p,small,tr'),node=>node.matches('tr') ? Array.from(node.cells,cell=>cell.textContent).join(' / ') : node.textContent).join(' · '));
       }
       if(points.length>8) {
         const more='Ещё значений: '+(points.length-8);

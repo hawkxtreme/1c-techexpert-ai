@@ -455,7 +455,7 @@
       <p id="obs-save-status" class="action-status" role="status" hidden></p>
       <details class="box" id="obs-editor">
         <summary>Настройки плана</summary>
-        <form id="observation-form" class="stack">
+        <form id="observation-form" class="stack"><p class="note" id="obs-chart-thresholds" hidden></p>
         <fieldset class="box stack" id="observation-fields">
           <legend>Операция и данные</legend>
           <label class="field"><span>Операция</span><input id="obs-operation" type="text" maxlength="512" required></label>
@@ -2420,6 +2420,7 @@
       let observationEditable = false;
       let observationRevision = null;
       let observationRun = null;
+      let observationChartThresholds = [];
       function syncObservationForm() {
         q('#observation-fields').disabled = !observationEditable || busy;
         q('#save-observation').hidden = !observationEditable;
@@ -2489,6 +2490,10 @@
         renderObservationOverview(data);
         q('#obs-editor').open = !data.plan;
         const plan = data.plan, options = plan?.measurement || {}, budget = plan?.collection_budget || {};
+        observationChartThresholds = plan?.chart_thresholds || [];
+        const thresholdSummary=q('#obs-chart-thresholds');
+        thresholdSummary.hidden=!observationChartThresholds.length;
+        thresholdSummary.textContent='Порогов для графиков в плане: '+observationChartThresholds.length+'. Уточнить можно в чате.';
         const values = {
           operation:plan?.operations?.[0] || data.operation,
           'start-condition':options.start_condition, 'end-condition':options.end_condition,
@@ -2527,9 +2532,12 @@
         }
         if (value('score')) measurement.target_score = Number(value('score'));
         if (value('method')) measurement.methodology_revision = value('method');
+        const sources=[...q('#obs-sources').querySelectorAll('input:checked')].map(input => input.value);
+        const chartThresholds=observationChartThresholds.filter(rule=>sources.includes(rule.source_id));
         return {
           operation:value('operation'), window_start:value('start'), window_end:value('end'),
-          sources:[...q('#obs-sources').querySelectorAll('input:checked')].map(input => input.value),
+          sources,
+          ...(chartThresholds.length ? {chart_thresholds:chartThresholds} : {}),
           responsible:value('owner'), verification:value('verification'), max_bytes:Number(value('kib')) * 1024,
           collection_budget:{max_runs:Number(value('runs')), max_seconds:Number(value('seconds')), min_gap_seconds:Number(value('gap'))},
           measurement,

@@ -9,6 +9,8 @@ ACTIONS = ('preview', 'prepare_portal', 'start', 'status', 'result', 'cancel', '
 
 
 def _settings_schema(cap):
+    from .observation_settings import CHART_METRICS, MAX_CHART_THRESHOLDS
+
     positive = dict(type='integer', minimum=1, maximum=1000)
     budget = cap.obj(dict(max_runs=dict(type='integer', minimum=1, maximum=32),
                          max_seconds=dict(type='integer', minimum=1, maximum=604800),
@@ -24,7 +26,12 @@ def _settings_schema(cap):
                   responsible=cap.string(512), verification=cap.string(512),
                   max_bytes=dict(type='integer', minimum=16384, maximum=64*1024**2),
                   collection_budget=budget, measurement=measurement)
-    form = cap.obj(dict(fields, retention_days=dict(type='integer', minimum=0, maximum=36500)), tuple(fields))
+    threshold = cap.obj(dict(source_id=cap.string(128), base_id=cap.string(128),
+                              metric=cap.string(48, enum=list(CHART_METRICS)),
+                              limit=dict(type='number', minimum=0, maximum=10**9), instance=cap.string(120)),
+                        ('source_id', 'base_id', 'metric', 'limit'))
+    form = cap.obj(dict(fields, retention_days=dict(type='integer', minimum=0, maximum=36500),
+                        chart_thresholds=dict(type='array', maxItems=MAX_CHART_THRESHOLDS, items=threshold)), tuple(fields))
     return cap.obj(dict(investigation_id=cap.CASE, expected_revision=positive, expected_profile_revision=positive,
                         form=form), ('investigation_id', 'expected_revision', 'expected_profile_revision', 'form'))
 

@@ -108,7 +108,7 @@ def _source_state(result):
     return 'unavailable'
 
 
-def _sql(artifact, receipt, low, high):
+def _sql(artifact, receipt, low, high, *, source=None):
     result = artifact['result']
     engine, query = artifact['kind'], result.get('operation')
     if (engine,query) not in {('sqlserver','waits'),('sqlserver','blockers'),('postgresql','activity'),('postgresql','locks')}:
@@ -126,6 +126,9 @@ def _sql(artifact, receipt, low, high):
                             basis='source_clock_minus_executor_for_this_query')
     display = instant or (end if result.get('status')!='observed' else None)
     state = _source_state(result)
+    settings = source['settings'] if source else {}
+    database = settings.get('databases', {}).get(receipt.get('base_id'))
+    scope_verified = bool(database and database == result.get('database') and engine == settings.get('engine'))
     if not _inside(display,low,high):
         return [], 'outside_window' if display is not None else 'unknown_capture_time'
     rows = result.get('rows') or []
@@ -149,6 +152,7 @@ def _sql(artifact, receipt, low, high):
     return [dict(kind=lane,at=_utc(display),reported_at=_label(native,80),acquired=acquired,
                  clock_basis='sql_reported_utc' if instant else 'executor_response_time', status=state,
                  observed_clock_offset=clock_offset, database=_label(result.get('database')),rows=values, evidence=receipt,
+                 engine=engine, scope_verified=scope_verified, visibility_known=str(result.get('visibility') or '').endswith('_permission_reported'),
                  truncated=bool(result.get('rows_may_be_truncated'))) for lane,values in blocks], state
 
 
@@ -194,9 +198,15 @@ def _os(state, artifact, receipt, low, high):
                         value=(cpu['total_cpu_ns']-earlier['total_cpu_ns'])/1000000000 if known else None,
                         unit='cpu_s')
             values.append(dict(common,kind='process_cpu',**info))
-            disks = [dict(metric=_label(item['metric']),device=_label(item.get('device') or item.get('instance')),
-                          value=_number(item.get('value')),unit=_label(item.get('unit')),status=_label(item.get('status')))
-                     for item in row['metrics'] if item.get('metric','').startswith('disk.')]
+            disks = []
+            for item in row['metrics']:
+                if not item['metric'].startswith('disk.'):
+                    continue
+                instance = item.get('instance') or item.get('device')
+                disks.append(dict(metric=_label(item['metric']), device=_label(item.get('device') or instance),
+                                  instance=instance if isinstance(instance, str) and len(instance) <= 120 else None,
+                                  value=_number(item.get('value')), unit=_label(item.get('unit')),
+                                  status=_label(item.get('status'))))
             has_measurement = any(metric['value'] is not None for metric in disks)
             values.append(dict(common,kind='disk',metrics=disks,status='observed' if has_measurement else 'unavailable'))
         previous=row
@@ -222,6 +232,72 @@ def _automatic_sources(state, plan, result):
             missed.append(dict(attachment_id=None, profile_source_id=job['source_id'], base_id=job['base_id'],
                                kind=job['kind'], status='not_sampled', points=0))
     return resolved, missed
+
+
+def _assess(value, limit, *, partial=False, scope_verified=True):
+    if value is None:
+        state = 'missing'
+    elif not scope_verified:
+        state = 'unverified'
+    elif value > limit:
+        state = 'above'
+    else:
+        state = 'unverified' if partial else 'within'
+    return dict(state=state, value=value, limit=limit,
+                lower_bound_only=scope_verified and partial and value is not None, scope_verified=scope_verified)
+
+
+def _annotate_thresholds(rows, rules):
+    if not rules:
+        return
+    limits = {(rule['source_id'], rule['base_id'], rule['metric'], rule.get('instance')): rule['limit']
+              for rule in rules}
+    metrics = {rule['metric'] for rule in rules}
+
+    def limit_for(point, metric, instance=None):
+        scope = point['evidence']
+        return limits.get((scope.get('profile_source_id'), scope.get('base_id'), metric, instance))
+
+    for point in rows['sql_block']:
+        limit = limit_for(point, 'sql_blocking_sessions')
+        if limit is None:
+            continue
+        identifiers = [row['session_id'] for row in point['rows']]
+        valid = {value for value in identifiers if value is not None}
+        value = len(valid) if valid or point['status'] == 'visible_empty' else None
+        partial = (not point.get('visibility_known') or point.get('truncated') or None in identifiers)
+        point['assessment'] = _assess(value, limit, partial=partial, scope_verified=point['scope_verified'])
+
+    if 'sql_wait_seconds' in metrics:
+        durations = rows['sql_wait_duration'] = []
+        for point in rows['sql_wait']:
+            limit = limit_for(point, 'sql_wait_seconds')
+            if limit is None or point['engine'] != 'sqlserver':
+                continue
+            samples = [row.get('wait_duration_ms') for row in point['rows']]
+            known = [value for value in samples if value is not None]
+            value = max(known)/1000 if known else 0 if point['status'] == 'visible_empty' else None
+            partial = not point.get('visibility_known') or point.get('truncated') or None in samples
+            durations.append(dict(point, kind='sql_wait_duration', value=value,
+                                  assessment=_assess(value, limit, partial=partial, scope_verified=point['scope_verified'])))
+
+    if 'process_cpu_cores' in metrics:
+        for point in rows['process_cpu']:
+            cpu, elapsed = point['value'], point['interval_seconds']
+            value = cpu / elapsed if cpu is not None and elapsed > 0 else None
+            point['plot_value'] = _number(value)
+            limit = limit_for(point, 'process_cpu_cores')
+            if limit is not None:
+                point['assessment'] = _assess(point['plot_value'], limit)
+
+    for point in rows['disk']:
+        for metric in point['metrics']:
+            if metric['metric'] not in ('disk.avg_queue', 'disk.queue') or metric['unit'] != 'requests':
+                continue
+            limit = limit_for(point, 'disk_queue_requests', metric.get('instance', metric['device']))
+            if limit is not None:
+                value = metric['value'] if metric['status'] == 'known' else None
+                metric['assessment'] = _assess(value, limit)
 
 
 def build(state, run_id, *, revision=None, attachments=None):
@@ -301,7 +377,7 @@ def build(state, run_id, *, revision=None, attachments=None):
         if artifact['kind']=='os_metrics':
             values, mark = _os(state,artifact,link,low,high)
         else:
-            values, mark = _sql(artifact,link,low,high)
+            values, mark = _sql(artifact,link,low,high,source=sources.get(link['profile_source_id']))
         coverage.append(dict(link,kind=artifact['kind'],status=mark,points=len(values)))
         for item in values:
             if included_count<MAX_POINTS:
@@ -309,6 +385,12 @@ def build(state, run_id, *, revision=None, attachments=None):
                 included_count+=1
             else:
                 extra_count+=1
+    _annotate_thresholds(rows, pinned['observation_plan'].get('chart_thresholds', ()))
+    if 'sql_wait_duration' in rows:
+        ordered = list(labels.items())
+        after_wait = list(labels).index('sql_wait') + 1
+        ordered.insert(after_wait, ('sql_wait_duration', 'Самое долгое ожидание SQL'))
+        labels = dict(ordered)
     return dict(schema_version=1, case_title=pinned['task'],investigation_id=case['investigation_id'],
                 source_binding_revision=case['revision'], run_id=run_id, episode_id=result['episode_id'],
                 result_reference=result['result_reference'],window=_range(low,high),

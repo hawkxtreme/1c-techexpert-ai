@@ -84,6 +84,16 @@ class TimelineTests(unittest.TestCase):
                   for index,(source,report) in enumerate(self.records,1)]
         return investigations.revise(self.state,self.case_id,dict(attachments=links,source_bindings=bindings),expected_revision=2)
 
+    def test_scoped_chart_thresholds_are_detected_by_update_inspection(self):
+        from src.techexpert import update_state
+
+        doc = investigations.read_for_display(self.state, self.case_id)
+        rules = [dict(source_id='sql', base_id='ib', metric='sql_wait_seconds', limit=5)]
+        plan = dict(doc['observation_plan'], chart_thresholds=rules)
+        investigations.revise(self.state, self.case_id, dict(observation_plan=plan), expected_revision=doc['revision'])
+        inspection = update_state.inspect_state(self.state)
+        self.assertIn(5, inspection['schemata']['investigation-progress'])
+
     def test_independent_timed_sources_and_portable_chronology(self):
         self._sql('waits',[dict(session_id=45,blocking_session_id=47,wait_duration_ms=0,wait_type='LCK_M_S')])
         self._sql('blockers',[dict(session_id=47,waiting_tasks=1,login_time='2026-11-30T09:12:00')])
@@ -153,3 +163,57 @@ class TimelineTests(unittest.TestCase):
         self.assertIn('w.blocking_session_id>0',sql)
         self.assertIn('r.database_id=DB_ID()',sql)
         self.assertIn('GROUP BY w.blocking_session_id,s.login_time',sql)
+
+
+class ThresholdProjectionTests(unittest.TestCase):
+    def test_scoped_thresholds_classify_measurements_without_guessing_from_partial_data(self):
+        def sample(**fields):
+            return dict(dict(evidence=dict(profile_source_id='db', base_id='one'), scope_verified=True, engine='sqlserver'), **fields)
+
+        def rule(metric, limit, instance=None, source='db'):
+            return dict(source_id=source, base_id='one', metric=metric, limit=limit,
+                        **({'instance': instance} if instance else {}))
+
+        waits = [
+            sample(status='observed', visibility_known=True, rows=[dict(wait_duration_ms=12000)]),
+            sample(status='observed', visibility_known=True, rows=[dict(wait_duration_ms=2500)]),
+            sample(status='observed', visibility_known=False, rows=[dict(wait_duration_ms=12000)], truncated=True),
+            sample(status='observed', visibility_known=True, rows=[dict(wait_duration_ms=2500)], truncated=True),
+            sample(status='access_denied', rows=[]),
+            sample(status='observed', visibility_known=True, scope_verified=False, rows=[dict(wait_duration_ms=12000)]),
+            sample(status='visible_empty', visibility_known=True, scope_verified=False, engine='postgresql', rows=[]),
+            dict(sample(status='observed', visibility_known=True, rows=[dict(wait_duration_ms=12000)]),
+                 evidence=dict(profile_source_id='db', base_id='other')),
+        ]
+        cpu = [sample(value=1.5, interval_seconds=2)]
+        disk = [sample(metrics=[dict(metric='disk.avg_queue', unit='requests', device='D:', value=4.2, status='known'),
+                                dict(metric='disk.queue', unit='requests', device='E:', value=7, status='unavailable'),
+                                dict(metric='disk.avg_queue', unit='requests', device='D:', instance=None, value=8, status='known')])]
+        rows = dict(sql_wait=waits, sql_block=[], process_cpu=cpu, disk=disk)
+        observation_timeline._annotate_thresholds(rows, [
+            rule('sql_wait_seconds', 5), rule('process_cpu_cores', 1),
+            rule('disk_queue_requests', 2, 'D:'), rule('disk_queue_requests', 2, 'E:'),
+        ])
+        projected = rows['sql_wait_duration']
+        self.assertEqual([row.get('assessment', {}).get('state') for row in projected],
+                         ['above', 'within', 'above', 'unverified', 'missing', 'unverified'])
+        self.assertEqual(projected[0]['value'], 12)
+        self.assertTrue(projected[2]['assessment']['lower_bound_only'])
+        self.assertNotIn('assessment', waits[0])
+        self.assertEqual(cpu[0]['plot_value'], .75)
+        self.assertEqual(cpu[0]['assessment']['state'], 'within')
+        self.assertEqual([item.get('assessment', {}).get('state') for item in disk[0]['metrics']], ['above', 'missing', None])
+
+    def test_plan_thresholds_require_the_matching_saved_source_and_base(self):
+        from src.techexpert import observation_settings
+
+        profile = dict(schema_version=1, name='Test',
+            bases=[dict(id='ib', name='Test', mode='server', connection='Srvr=lab;Ref=test')],
+            sources=[dict(id='sql', type='sql', host='lab', path='', base_ids=['ib'],
+                settings=dict(engine='sqlserver', port=1433, databases={'ib': 'test'}))])
+        rule = dict(metric='sql_wait_seconds', source_id='sql', base_id='ib', limit=5)
+        observation_settings.validate_plan_options(dict(sources=['sql'], chart_thresholds=[rule]), profile)
+        for thresholds in ([dict(rule, base_id='other')], [rule, rule], [dict(rule, limit=float('inf'))],
+                           [dict(rule, metric='disk_queue_requests', instance='D:')], [dict(rule, source_id=' sql ')]):
+            with self.subTest(thresholds=thresholds), self.assertRaises(InputError):
+                observation_settings.validate_plan_options(dict(sources=['sql'], chart_thresholds=thresholds), profile)
