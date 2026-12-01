@@ -734,6 +734,8 @@
       function cardSources(base) {
         return activeSources().filter(source => !base || source.base_ids.includes(base.id));
       }
+      const toolsPane = Symbol('tools');
+      const sourceExportPane = Symbol('source export');
       let cardPane = null;
       let cardType = null;
       function renderSourceNavigation() {
@@ -758,12 +760,12 @@
             for (const source of (matches.length ? matches : [null])) {
               const button = element('button');
               button.type = 'button';
-              const panel=source?.id || type;
-              button.dataset.sourcePane=panel;
+              const panel=source?.id ?? (type==='tools' ? toolsPane : type==='source' ? sourceExportPane : null);
+              button.dataset.sourcePane=source?.id || type;
               const status=source ? sourceStatus(source,base.id) :
                 type==='tools' ? ['configured','Проверка инструментов'] : ['absent','Не добавлен'];
               button.append(element('strong',label),sourceBadge(...status));
-              button.setAttribute('aria-current',String(cardPane===panel));
+              button.setAttribute('aria-current',String(panel!==null && cardPane===panel));
               if (matches.length>1) button.append(element('span',source.path || source.host || source.id,'note'));
               button.addEventListener('click', () => {
                 if (source || type==='tools' || type==='source') {
@@ -785,7 +787,7 @@
       function showSourcePane() {
         const exportPanel=q('#source-export-help'), tools=q('#card-tools'), more=q('#card-source-more');
         const list=q('#source-list');
-        list.hidden=Boolean(cardBase && ['tools','source'].includes(cardPane));
+        list.hidden=Boolean(cardBase && (cardPane===toolsPane || cardPane===sourceExportPane));
         for (const panel of list.children) {
           const active=panel.dataset.sourceId===cardPane;
           panel.hidden=Boolean(cardBase && !active);
@@ -793,7 +795,7 @@
         }
         if(!cardBase) {more.hidden=true;return;}
         exportPanel.hidden=cardType!=='source' || !sourceHelp?.sources.source.export_help;
-        tools.hidden=cardPane!=='tools';
+        tools.hidden=cardPane!==toolsPane;
         if(!exportPanel.hidden) exportPanel.open=true;
         q('#source-export-help-notes').open=cardBase.mode!=='file';
         if(!tools.hidden) tools.open=true;
@@ -801,7 +803,7 @@
         q('#file-jr-panel').hidden ||= cardType!=='jr';
         q('#card-source-placeholder').hidden=Boolean(cardPane);
         more.hidden=!cardType || cardType==='tools';
-        more.textContent=cardPane==='source'?'Указать готовую папку или Git':'Добавить ещё источник';
+        more.textContent=cardPane===sourceExportPane?'Указать готовую папку или Git':'Добавить ещё источник';
       }
       q('#card-source-more').addEventListener('click',()=>{
         if(!cardType) return;
@@ -1768,7 +1770,7 @@
           if(openId) {
             const item=available.find(row=>row.id===openId);
             if(item) {cardPane=item.id;cardType=item.type;}
-          } else if(!cardPane || !['tools','source'].includes(cardPane) && !available.some(row=>row.id===cardPane)) {
+          } else if(!cardPane || cardPane!==toolsPane && cardPane!==sourceExportPane && !available.some(row=>row.id===cardPane)) {
             cardPane=available[0]?.id || null;
             cardType=available[0]?.type || null;
           }
@@ -2753,9 +2755,11 @@
         const status = q('#catalogue-status');
         const items = [];
         if (editableSnapshot && !pinned.length) {
-          items.push({name:editableSnapshot.name,bases:editableBases,source_types:[...new Set((editableView?.sources || []).map(row=>row.type))],source_checks:catalogue.active_profile?.source_checks,open:() => {
+          const active=catalogue.active_profile;
+          const checks=active?.profile_revision===editableSnapshot.revision ? active.source_checks || [] : [];
+          items.push({name:editableSnapshot.name,bases:editableBases,source_types:[...new Set((editableView?.sources || []).map(row=>row.type))],source_checks:checks,open:() => {
             if (editableView) adoptProfile(structuredClone(editableSnapshot),structuredClone(editableView));
-            savedSourceChecks=catalogue.active_profile?.profile_revision===editableSnapshot.revision ? catalogue.active_profile.source_checks || [] : [];
+            savedSourceChecks=checks;
             if (editableBases.length === 1) openSourceCard(selectedBases()[0]);
             else { openBaseSettings(); q('#environment-name').focus(); }
           }});
