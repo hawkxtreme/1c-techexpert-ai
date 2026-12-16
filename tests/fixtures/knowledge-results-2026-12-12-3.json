@@ -1,0 +1,137 @@
+{
+  "KB-TJ-SESN": {
+    "content_sha256": "2c6e65bac397692de9690e62c9ae4d10d1eefac19596ec3d168c4e9c9c0b8b5c",
+    "revision": 2,
+    "date": "2026-11-30"
+  },
+  "KB-TJ-TDEADLOCK": {
+    "content_sha256": "f9666788c8e0aaf23678e5056fe897df3555a4d90c092bea02301675062e0ae9",
+    "revision": 2,
+    "date": "2026-11-30"
+  },
+  "KB-DBOPS-PG-SLOT-WAL": {
+    "content_sha256": "715d2009f82f06d470eb2faeac3e646794142c4637689133f2e6cb9d51c8ff87",
+    "revision": 1,
+    "date": "2026-11-30"
+  },
+  "KB-DBOPS-PG-PITR-GAP": {
+    "content_sha256": "69b49ad129cf30dac7621f2ba7f514ad880ba83025affeb65d846e6bb32d8a9c",
+    "revision": 1,
+    "date": "2026-11-30"
+  },
+  "KB-DBOPS-MS-DIFF-BASE": {
+    "content_sha256": "9deae5ab16765bb030cae9c8537f7eb52a6bb690106529dfc3c65ca1db6623aa",
+    "revision": 1,
+    "date": "2026-11-30"
+  },
+  "KB-DBOPS-MS-TDE-RESTORE": {
+    "content_sha256": "4be76cda0b1bf7a35ea74351214c5e237e1118755396a4d55382140798cfdc15",
+    "revision": 1,
+    "date": "2026-11-30"
+  },
+  "CASE-BUL-SSL-EMPTY-BACKUP": {
+    "content_sha256": "cab23a59cac2c13cdba9a73f94a3dd3beaa94bc7b550b40fe8c14d2b32abf417",
+    "revision": 1,
+    "date": "2026-11-30"
+  },
+  "CASE-BUL-UUID-NAMESPACE": {
+    "content_sha256": "852185b62bc5cae2b88f64218329d12e104db475137b7e2b28428ea2efe67d31",
+    "revision": 1,
+    "date": "2026-11-30"
+  },
+  "CASE-CKTP-203-001": {
+    "content_sha256": "35c8496468217096173343c68e1c09aa39559a04e8877c55df64720c5555f150",
+    "revision": 1,
+    "date": "2026-11-30"
+  },
+  "CASE-CKTP-302-001": {
+    "content_sha256": "dea5eb0c6441810c5d0b540df8acbdf306d068da261526462dd3b8fa9e27c922",
+    "revision": 1,
+    "date": "2026-11-30"
+  },
+  "CASE-CKTP-120-002": {
+    "content_sha256": "7a86eb30af02342fb110b0fc88c5863c52ff9f455b5ed7d02767cdaac219ff11",
+    "revision": 1,
+    "date": "2026-11-30"
+  },
+  "KB-WEBAPP-ODATA-RIGHTS": {
+    "content_sha256": "77dbe659158819a3b30c344f9ee82d78e0be3d75a345806529113d0da5c159ed",
+    "revision": 1,
+    "date": "2026-11-30"
+  },
+  "KB-WEBAPP-MAIL-DELIVERY": {
+    "content_sha256": "73c3e4c3fb8a373e41f2cc061ec67b6cb47ee830302655ed4eef84ec5150dd8b",
+    "revision": 1,
+    "date": "2026-11-30"
+  },
+  "CASE-BUL-CORP-EMPLOYEE-CODES": {
+    "content_sha256": "e8a85fbcd4ec6a45c4858b11e6ea08bdd737115e8a12d3a7e916a4794f486ef7",
+    "revision": 1,
+    "date": "2026-11-30"
+  },
+  "CASE-BUL-UNF-ORDER-UNIT": {
+    "content_sha256": "507d5539cd55cfa1c7d57f9b4ceb5f2df1fa2ef309505d0df7750b79b312fdc2",
+    "revision": 1,
+    "date": "2026-11-30"
+  },
+  "CASE-BUL-UNF-UNASSIGNED-DEMAND": {
+    "content_sha256": "f7717a8f4d25cfdac261039899fab0fb8395650db86ce3f042446ff97f7e8886",
+    "revision": 1,
+    "date": "2026-11-30"
+  },
+  "KB-INFRA-NATIVE-ADDIN": {
+    "content_sha256": "01a459bcd7169c51df3dbb095bd68c9a80ac7583b579075b33a10856f8ff4987",
+    "revision": 1,
+    "date": "2026-11-30"
+  },
+  "KB-INFRA-ERP-RUNTIME-MEMMOVE": {
+    "content_sha256": "70ed62de382f35710a30f65c436a0c53f2a69610f979cf6cc988b43d5d07b16d",
+    "revision": 1,
+    "date": "2026-11-30"
+  },
+  "CASE-CKTP-NEXT-105-035": {
+    "content_sha256": "c1180b5e174e0ed3b4d82e738a044bd704873c718bfcdd025899bdfbc3fe1063",
+    "revision": 1,
+    "date": "2026-11-30"
+  },
+  "CASE-EXCH-PDF-SIGN-SELECTION": {
+    "content_sha256": "6043dbadf6915f234e944214bd49cd90bf001b3798b063fc8d07db86905ddfac",
+    "revision": 1,
+    "date": "2026-11-30"
+  },
+  "CASE-EXCH-MARKINGS-CHOICE": {
+    "content_sha256": "ef1198da52145b12c61f22dd27a687fc86a9125326ee07cd1fdbe1fe5f5ba546",
+    "revision": 1,
+    "date": "2026-11-30"
+  },
+  "CASE-EXCH-RPHOST-RECEIPTS": {
+    "content_sha256": "7480169923288e3d4edcf4ea3439e42fe9efb104eaa4c88fc7dfde849b0852df",
+    "revision": 1,
+    "date": "2026-11-30",
+    "title": "Рабочий процесс кластера перезапускается несколько раз за день во время фонового обмена извещёниями"
+  },
+  "CASE-EXCH-DISCOUNT-BOUNDARY": {
+    "content_sha256": "281004b133380c5c1aa03575c9bab7a90e16d0bc16ab93a1fedb4eb79bb2da38",
+    "revision": 1,
+    "date": "2026-11-30"
+  },
+  "CASE-EXCH-MISSING-REVISIONS": {
+    "content_sha256": "d713e5da70deb471dd67d874f73c608dadfcd9b7fcd0f5d2e4a7d88c6d873caa",
+    "revision": 1,
+    "date": "2026-11-30",
+    "steps": [
+      "Возьмите один объект с двумя различимыми изменениями внутри известного интервала работы генератора.",
+      "Если сформировалось одно сообщение, поиск пропажи у потребителя не объяснит, где взялась вторая версия."
+    ]
+  },
+  "CASE-EXCH-BANK-LIST": {
+    "content_sha256": "63ae843c548f031e300b61eb06ca2e8eabdb7f58a7b3cc340a1568b98bc1330d",
+    "revision": 1,
+    "date": "2026-11-30"
+  },
+  "CASE-EXCH-DISCOUNT-PREPARATION": {
+    "content_sha256": "47c31d043e5d5ff1fd52e1074d5a49ed3edb07fd67166930d8fc46d934c83209",
+    "revision": 1,
+    "date": "2026-11-30"
+  }
+}
